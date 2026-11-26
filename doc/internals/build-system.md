@@ -252,9 +252,14 @@ $(DEFAULT_SEED_$(TOP))`, so an explicit `NEXTPNR_SEED=<n>` on the command
 line or in the environment still wins, `NEXTPNR_SEED=` forces a random
 placement, and a top with no pinned default behaves as before (no `--seed`
 passed). Keying by `TOP` lets a microarch variant pin a seed distinct from
-its base. (Seed is still outside the build dependency graph — rebuilding
-the normal artifact under a different seed needs `rm build/<top>.config`
-first.)
+its base. The seed is part of the build's dependencies: it rides the
+name of a stamp file (`build/.pnr-s<seed>-vis<0|1>`, `rand` in place of
+`s<seed>` with none), which the configuration depends on, and making one
+stamp deletes the others. A change of seed therefore places the design
+again, and so does any later `make` that reaches the configuration with
+a different seed or none, `make flash` included: to flash a placement
+made under an explicit seed, give `make flash` the same `NEXTPNR_SEED`,
+or use it alone, since it places before it flashes.
 
 ### Sweeping seeds in parallel
 

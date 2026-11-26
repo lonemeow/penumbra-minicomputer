@@ -6,16 +6,20 @@ in `hw-core.md`, beside the core and memory work they gate.
 ## Build system: guard flashing against marginal timing
 
 `make flash` packs and flashes whatever nextpnr produced, including a
-build that missed its frequency constraint (`--timing-allow-fail`) or
+build that missed a frequency constraint (`--timing-allow-fail`) or
 one that passed with near-zero margin — and a pinned placement seed
 goes stale the moment the netlist changes, so a routine RTL edit can
 silently produce a 25.07-MHz-on-25 bitstream whose register-tier
-flakiness then masquerades as logic bugs.  Add a guard: after PnR,
-compare the achieved CPU-clock fmax against the constraint plus the
-project's safety floor; refuse to pack/flash below it unless
-explicitly overridden, and print the figure either way.  Pair it with
-the working rule that any RTL change re-runs the seed sweep before
-the pin is trusted.
+flakiness then masquerades as logic bugs.  The CPU clock is not the
+only one at risk: on the gen4 top, whose builds take an unpinned
+placement, the 60 MHz USB clock missed its constraint on 2 of the 20
+seeds swept at cc58673 and eab6007, while every seed's CPU clock kept
+more than a sixth of its period.  Add a guard: after PnR, compare
+every clock domain's achieved fmax against its constraint plus the
+project's safety floor, as `hw/tools/seed-sweep.sh` judges a seed;
+refuse to pack/flash below it unless explicitly overridden, and print
+the figures either way.  Pair it with the working rule that any RTL
+change re-runs the seed sweep before the pin is trusted.
 
 ## Board workflow: flashing, reset, and persistence annoyances
 
