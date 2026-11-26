@@ -21,15 +21,19 @@ module penumbra4_perfctr
     output word_t         o_rdata
 );
 
-    word_t cycles_q, retired_q;
+    word_t cycles_q, cycles_d;
+    word_t retired_q, retired_d;
+
+    assign cycles_d  = cycles_q + word_t'(1);
+    assign retired_d = retired_q + word_t'(i_retire_count);
 
     always_ff @(posedge i_clk) begin
         if (i_rst) begin
             cycles_q  <= '0;
             retired_q <= '0;
         end else begin
-            cycles_q  <= cycles_q + word_t'(1);
-            retired_q <= retired_q + word_t'(i_retire_count);
+            cycles_q  <= cycles_d;
+            retired_q <= retired_d;
         end
     end
 

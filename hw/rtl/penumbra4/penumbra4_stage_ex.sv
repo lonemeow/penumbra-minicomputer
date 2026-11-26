@@ -173,10 +173,13 @@ module penumbra4_stage_ex
 
     pair_t pair_q, pair_d;
 
-    // An empty slot is a clear valid bit (doc/internals/penumbra4/
-    // structure.md, "The stage contract"): the fields load whenever EX is
-    // not held, and only the valid bits take the leave decision and the
-    // flush.
+    // The fields load whenever EX is not held, whether or not the slot
+    // leaves, and only the valid bits take the leave decision and the
+    // flush. That is safe because whatever reads a slot reads its valid
+    // bit first, so an empty slot's fields, whatever the stage last
+    // loaded, are never used (doc/internals/penumbra4/structure.md, "The
+    // stage contract"). Clearing the whole pair when the slot does not
+    // leave would put the decision on the reset of every flop here.
     always_comb begin
         pair_d = pair_q;
         if (!i_hold) begin

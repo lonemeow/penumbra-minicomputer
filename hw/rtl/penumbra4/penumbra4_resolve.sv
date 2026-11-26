@@ -63,10 +63,12 @@ module penumbra4_resolve
     end
 
     // Each outcome is compared with the prediction beside the condition,
-    // not after it, and the condition picks between the two results: the
-    // misprediction runs into fetch's address and the front end's flush,
-    // and a 32-bit compare behind the condition would lengthen it by a
-    // carry chain (doc/internals/penumbra4/structure.md, "Open").
+    // and the condition picks between the two results. That is the same
+    // function as comparing the next PC the condition picks: whichever
+    // outcome it picks, that outcome's compare is the one taken. Comparing
+    // after the pick would put a 32-bit carry chain behind the condition,
+    // on the misprediction's path into fetch's address and the front end's
+    // flush (doc/internals/penumbra4/structure.md, "Open").
     assign miss_if_taken     = (taken_target != predicted);
     assign miss_if_not_taken = (fall_through != predicted);
 

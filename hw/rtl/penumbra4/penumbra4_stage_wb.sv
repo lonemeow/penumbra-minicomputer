@@ -69,9 +69,13 @@ module penumbra4_stage_wb
     assign y = i_pair.y;
 
     // An effect's contents load every cycle from the pair MEM2 holds, and
-    // only its enable, valid bit or count takes the decision to commit
-    // (doc/internals/penumbra4/structure.md, "The stage contract"), so
-    // whatever reads an effect reads its enable first.
+    // only its enable, valid bit or count takes the decision to commit.
+    // That is safe because each reader takes an effect only under its
+    // enable: the register file under a write's en, the status under its
+    // write enables, IF1 under the redirect's valid bit, and ID and the
+    // commit ports under the committed slot's. Building each effect
+    // inside the decision would put it on the reset of every flop here
+    // (doc/internals/penumbra4/structure.md, "The stage contract").
     logic commits;      // the pair leaves MEM2 for WB's effects
     logic retires;      // it commits, and takes no trap
     logic writes_dst;   // its op writes dst through the first port

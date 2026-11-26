@@ -124,11 +124,13 @@ module penumbra4_stage_id
         end
     end
 
-    // The flush is no term of the decision: it clears ID's valid bit after
-    // it, and the queue empties on it whatever ID takes. EX's late
-    // misprediction then ends in those registers and never passes through
-    // the decision into the queue's count (doc/internals/penumbra4/
-    // structure.md, "Timing classes").
+    // The flush is not a term of the issue decision. That is safe because
+    // both of the decision's receivers apply the flush themselves: ID's
+    // valid bit is cleared after the decision, and the queue empties on
+    // the flush whatever ID takes. Folding the flush in would carry EX's
+    // misprediction through the decision into the queue's count and room
+    // in the same cycle, which the timing classes rule out
+    // (doc/internals/penumbra4/structure.md, "Timing classes").
     assign issue = i_head_valid[0] && !i_hold
                 && !serializer_in_flight
                 && !(serializes(op.op_class) && anything_in_flight)
@@ -177,6 +179,13 @@ module penumbra4_stage_id
         slot.flags = i_sr.flags;
     end
 
+    // The slot loads whenever ID is not held, whether or not the head
+    // issues, and only the valid bit takes the issue decision and the
+    // flush. That is safe because whatever reads a slot reads its valid
+    // bit first (doc/internals/penumbra4/structure.md, "The stage
+    // contract"). The issue decision ends the hazard compare, so clearing
+    // the slot when nothing issues would put it on the reset of every flop
+    // here.
     always_comb begin
         pair_d = pair_q;
         if (!i_hold) begin

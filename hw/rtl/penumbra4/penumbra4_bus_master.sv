@@ -64,9 +64,12 @@ module penumbra4_bus_master
         unique case (state_q)
             IDLE: begin
                 if (i_start) begin
+                    // The line keeps what the access before left in the
+                    // words this one does not read. That is safe because
+                    // a word access reads its word into word 0, and the
+                    // L1s take only word 0 of a word access's line.
                     state_d = ACCESS;
                     req_d   = i_req;
-                    line_d  = '0;
                     fault_d = 1'b0;
                     word_d  = '0;
                     if (is_line_read(i_req)) begin

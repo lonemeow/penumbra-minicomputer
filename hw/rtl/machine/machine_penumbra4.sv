@@ -338,10 +338,12 @@ module machine_penumbra4
         endcase
     end
 
+    // The answer takes no reset. That is safe because MEM2 reads it only
+    // for a sysreg op that carries no fault, and such an op made its
+    // request in MEM1, which loaded the answer: whatever the register holds
+    // before the first request is never read.
     always_ff @(posedge i_clk) begin
-        if (i_rst) begin
-            sysreg_rsp_q <= '0;
-        end else if (sysreg_req.valid) begin
+        if (sysreg_req.valid) begin
             sysreg_rsp_q <= sysreg_rsp_d;
         end
     end

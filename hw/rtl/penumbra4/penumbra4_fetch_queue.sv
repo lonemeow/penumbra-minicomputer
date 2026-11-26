@@ -79,10 +79,12 @@ module penumbra4_fetch_queue #(
         end
     end
 
-    // An entry is one only within the count, so the entries take an
-    // enqueue whether or not the cycle flushes: the flush, EX's late
-    // misprediction among them, empties the queue through the pointers
-    // and the count alone and never reaches the entries' enables
+    // The entries take every enqueue, even in a cycle that flushes. That
+    // is safe because an entry is one only within the count, and the
+    // flush clears the count with the pointers: an entry written in a
+    // flushing cycle lies outside the empty queue and is never read as an
+    // op. Holding the enqueue off in a flushing cycle would put the flush,
+    // EX's late misprediction among them, on the enable of every entry
     // (doc/internals/penumbra4/structure.md, "The stage contract").
     always_ff @(posedge i_clk) begin
         for (int k = 0; k < ENQ_WIDTH; k++) begin

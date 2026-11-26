@@ -123,6 +123,10 @@ module penumbra4_stage_mem2
     word_t access_value;
     logic  waits_on_access;
 
+    // access_pending is read only with the slot's valid bit. An empty
+    // slot's flag is whatever its last op left, so without the valid bit
+    // an empty slot could look like one waiting on the L1-D, and the
+    // L1-D's done would write its word into it.
     assign waits_on_access = pair_q.y.valid && pair_q.y.access_pending;
 
     byte_ext u_extract_access (
@@ -146,10 +150,13 @@ module penumbra4_stage_mem2
         end
     end
 
-    // An empty slot is a clear valid bit (doc/internals/penumbra4/
-    // structure.md, "The stage contract"): the fields load whenever MEM2 is
-    // not held, and only the valid bits take the leave decision and the
-    // flush.
+    // The fields load whenever MEM2 is not held, whether or not the slot
+    // leaves, and only the valid bits take the leave decision and the
+    // flush. That is safe because whatever reads a slot reads its valid
+    // bit first, so an empty slot's fields, whatever the stage last
+    // loaded, are never used (doc/internals/penumbra4/structure.md, "The
+    // stage contract"). Clearing the whole pair when the slot does not
+    // leave would put the decision on the reset of every flop here.
     always_comb begin
         pair_d = pair_q;
         if (!i_hold) begin

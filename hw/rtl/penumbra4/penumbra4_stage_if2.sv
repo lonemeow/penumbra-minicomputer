@@ -125,8 +125,12 @@ module penumbra4_stage_if2
                 o_relaunch.from_access = 1'b1;
             end
         end
-        // A flush stops what acts outside the queue, the L1-I's access and
-        // IF1's relaunch; the queue drops an enqueue itself.
+        // The flush clears the L1-I's access and IF1's relaunch, which act
+        // outside the queue, but not the enqueue. That is safe because the
+        // queue empties on the same flush, whatever it takes in that
+        // cycle, so an enqueue from a flushed fetch is never read as an
+        // op. Clearing the enqueue too would put EX's misprediction on the
+        // enable of every queue entry.
         if (i_flush) begin
             o_miss_req = 1'b0;
             o_relaunch = '0;

@@ -52,10 +52,13 @@ module penumbra4_stage_if1
     vector_t     vector_q, vector_d;
     fetch_slot_t if2_q, if2_d;
 
-    // The fetch IF2 holds is a clear valid bit when IF1 launches nothing
-    // (doc/internals/penumbra4/structure.md, "The stage contract"): its
-    // address loads every cycle, so the launch, decided behind both
-    // redirects, drives the valid bit alone.
+    // The fetch IF2 holds loads its address and from_access every cycle,
+    // and only its valid bit takes the launch decision. That is safe
+    // because IF2 reads the slot's fields only while its valid bit is up
+    // (doc/internals/penumbra4/structure.md, "The stage contract"). The
+    // launch is decided behind both redirects, so clearing the slot when
+    // nothing launches would put EX's misprediction on the reset of every
+    // flop here.
     always_comb begin
         state_d           = state_q;
         pc_d              = pc_q;
