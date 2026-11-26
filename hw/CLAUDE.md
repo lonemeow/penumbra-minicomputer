@@ -483,6 +483,11 @@ exposed external bus.
   which reports a failing program's last committed ops and its traps;
   `hw/sim/penumbra4_commit.h` reads and names the commit ports for it
   and the console shim).
+- `penumbra4_fetch_queue_test.sv` — `penumbra4_fetch_queue` built one
+  line deep, as the core builds it, and two lines deep, which alone
+  enqueues and dequeues in one cycle, for `tb_penumbra4_fetch_queue`
+  (a model per queue, directed corners, and a soak that fails unless
+  it reaches them).
 - `unified_bus_mem.sv` — bus-shaped unified ROM/RAM device (region-
   compressed map, simple bus device, `+rom_hex=`).
 - `unified_mem.sv` — dual-port flat stand-in for core-level bring-up
