@@ -178,7 +178,7 @@ they are to start.
 | Behaviour | Carried by | Between them |
 |---|---|---|
 | A fetch the L1-I has no word for | the L1-I takes the access; IF1 launches the address again when it is done | busy, done |
-| A prediction | the predictor predicts the line's exit; IF1 steers by it | the predicted exit word and target |
+| A prediction | the predictor predicts the line's exit; IF1 steers by it; IF2 redirects a direct transfer predicted to a target not its own, so EX checks only a direct transfer's direction | the predicted exit word and target |
 | A misprediction | EX's resolve finds it; IF1 steers; each younger stage clears | redirect, flush |
 | A load the L1-D has no word for | MEM2 hands the access to the L1-D as the pair leaves; the pair waits at WB until the L1-D is done, and retires whole with the word | busy, done, word, fault |
 | Entry to an exception | WB decides it and saves the state; IF1 reads the vector and fetches from it | WB's redirect and its vector |
@@ -430,22 +430,19 @@ it costs no fmax:
   queue presents three entries for now, so the choice stays inside
   issue; that width is itself provisional.
 - **The fused compare-and-branch's resolve.** The design resolves it
-  in EX, the condition picking between the two outcomes' compares with
-  the prediction, which run beside it. The path runs from the carry
-  chain through the condition and the misprediction to IF1's address
-  select, ending in the L1-I's block-RAM address, and the probe
-  decides whether it fits. Before any fallback, it can be made
-  shorter:
+  in EX: a direct transfer mispredicts when its direction differs from
+  the prediction's, one bit behind the condition, and the condition
+  picks the redirect between targets known before EX. The path runs
+  from the carry chain through the condition and the misprediction to
+  IF1's address select, ending in the L1-I's block-RAM address, and
+  the probe decides whether it fits. Before any fallback, it can be
+  made shorter:
     - **The condition from the operands, not the flags:** equality for
       `EQ`/`NE`, the subtract's carry-out and top bits for the
       less-than conditions. A compare's Z is the equality of its
       operands, and an add's or a subtract's has a test that needs no
       carry propagation.
     - **`BEQ`/`BNE` in EX and the other conditions in MEM1.**
-    - **Only the select late:** the redirect's targets, the predicted
-      path and the fall-through are known before EX, so the two
-      compares can be made in ID and registered, and the late signal
-      picks between inputs settled a cycle before.
 
   The fallback resolves a fused branch in MEM1, the cycle it would
   resolve unfused. Its issue slot is still saved; what it gives up is

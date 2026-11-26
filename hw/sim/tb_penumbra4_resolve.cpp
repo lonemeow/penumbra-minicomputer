@@ -3,13 +3,18 @@
 // Resolve's contract, from its header: a taken transfer goes to its target,
 // src_a's value for JMP and JALR and the instruction's otherwise, and every
 // other op goes to the word after it. Fetch went where the op's prediction
-// says, so a difference is a misprediction, whatever the op is. An empty
-// slot mispredicts nothing, and where it goes is never read.
+// says, and a direct transfer predicted taken was predicted to its own
+// target (prediction_t), so resolve never reads a direct transfer's
+// predicted target. A prediction the wrong way mispredicts even when both
+// ways lead to the next word. An empty slot mispredicts nothing, and where
+// it goes is never read.
 //
-// The reference model works out where the op goes first, then compares that
-// with where fetch went: the plain form. Resolve compares each outcome with
-// the prediction before the condition picks one, so a pass here is what
-// shows the two forms are one function.
+// The reference model works out where the op goes, compares that with
+// where fetch went, and adds the one case the direction counts that the
+// addresses do not. Resolve compares no address for a direct transfer, so
+// a pass here is what shows it lets through no misprediction the address
+// compare would catch. A direct transfer's predicted target is driven
+// from the address patterns like any other, so there it is junk too.
 //
 // The control inputs are swept exhaustively: every class, condition, flag
 // state, indirect bit, prediction bit and valid bit. Addresses drawn at
@@ -88,12 +93,26 @@ static uint32_t destination(const Slot& s) {
     return cond_holds(s.cond, s.z, s.n, s.c, s.v) ? s.target : fall_through;
 }
 
-// The reference model, in the plain form: where the op goes, then whether
-// fetch went there.
+static bool taken(const Slot& s) {
+    return s.op_class == OPC_BRANCH
+        && (s.indirect || cond_holds(s.cond, s.z, s.n, s.c, s.v));
+}
+
+// Where fetch went: a direct transfer predicted taken went to its own
+// target, whatever its predicted target says.
+static uint32_t fetched(const Slot& s) {
+    if (!s.pred_taken)                            return s.pc + 4;
+    if (s.op_class == OPC_BRANCH && !s.indirect)  return s.target;
+    return s.pred_target;
+}
+
+// Fetch went somewhere else, or went to the right word the wrong way, as
+// when both ways lead to the next word.
 static Verdict ref_resolve(const Slot& s) {
-    uint32_t next_pc = destination(s);
-    uint32_t fetched = s.pred_taken ? s.pred_target : s.pc + 4;
-    return {next_pc, s.valid && next_pc != fetched};
+    uint32_t next_pc  = destination(s);
+    bool     elsewhere = next_pc != fetched(s);
+    bool     wrong_way = taken(s) != s.pred_taken;
+    return {next_pc, s.valid && (elsewhere || wrong_way)};
 }
 
 // ── Driving the wrapper ────────────────────────────────────────────────────
@@ -151,6 +170,8 @@ int main(int argc, char** argv) {
     // Verdicts by whether the op went to its target and whether fetch
     // followed, so the run shows both answers came up for both outcomes.
     long verdicts[2][2] = {{0, 0}, {0, 0}};
+    // Mispredictions where fetch was already at the right word.
+    long redirects_in_place = 0;
 
     for (int valid = 0; valid < 2; valid++)
     for (int op_class = 0; op_class < OP_CLASSES; op_class++)
@@ -191,6 +212,8 @@ int main(int argc, char** argv) {
         if (s.valid) {
             bool went_to_target = want.next_pc != fall_through;
             verdicts[went_to_target][want.mispredict]++;
+            if (want.mispredict && want.next_pc == fetched(s))
+                redirects_in_place++;
         }
     }
 
@@ -198,6 +221,12 @@ int main(int argc, char** argv) {
            verdicts[0][0], verdicts[0][1]);
     printf("  went elsewhere:           %ld followed, %ld mispredicted\n",
            verdicts[1][0], verdicts[1][1]);
+    printf("  redirected in place:      %ld\n", redirects_in_place);
+    tests++;
+    if (redirects_in_place == 0) {
+        errors++;
+        printf("  FAIL [coverage]: no prediction the wrong way to the right word\n");
+    }
     for (int t = 0; t < 2; t++)
         for (int m = 0; m < 2; m++) {
             tests++;

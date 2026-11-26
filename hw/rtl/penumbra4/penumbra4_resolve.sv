@@ -3,7 +3,13 @@
 // Combinational, for slot Y. A transfer that is taken goes to its target,
 // from the instruction or, for JMP and JALR, from src_a's value; every
 // other op goes to the word after it. Fetch went where the op's prediction
-// says, so a difference is a misprediction, whatever the op is.
+// says, and a direct transfer predicted taken was predicted to its own
+// target (prediction_t). So fetch went wrong exactly when it went the
+// wrong way, or, for JMP and JALR, the right way to the wrong target.
+//
+// A prediction the wrong way counts as a misprediction even when both ways
+// lead to the next word, though fetch is already there. That is safe
+// because the redirect goes to the word the op goes to; it costs a flush.
 
 module penumbra4_resolve
     import penumbra_pkg::*;
@@ -24,9 +30,8 @@ module penumbra4_resolve
     logic   taken;
     vaddr_t fall_through;
     vaddr_t taken_target;
-    vaddr_t predicted;
-    logic   miss_if_taken;
-    logic   miss_if_not_taken;
+    logic   wrong_way;
+    logic   wrong_target;
 
     assign op           = i_slot.op;
     assign fall_through = op.pc + vaddr_t'(4);
@@ -54,30 +59,17 @@ module penumbra4_resolve
         end else begin
             o_next_pc = fall_through;
         end
-
-        if (op.prediction.taken) begin
-            predicted = op.prediction.target;
-        end else begin
-            predicted = fall_through;
-        end
     end
 
-    // Each outcome is compared with the prediction beside the condition,
-    // and the condition picks between the two results. That is the same
-    // function as comparing the next PC the condition picks: whichever
-    // outcome it picks, that outcome's compare is the one taken. Comparing
-    // after the pick would put a 32-bit carry chain behind the condition,
-    // on the misprediction's path into fetch's address and the front end's
-    // flush (doc/internals/penumbra4/structure.md, "Open").
-    assign miss_if_taken     = (taken_target != predicted);
-    assign miss_if_not_taken = (fall_through != predicted);
+    // The direction is one bit for every op. A direct transfer's predicted
+    // target is its own (prediction_t), so only an indirect transfer's,
+    // from a register, needs comparing. The compare need not ask whether
+    // fetch predicted taken: an indirect transfer is always taken, so one
+    // predicted not taken already went the wrong way.
+    assign wrong_way    = (taken != op.prediction.taken);
+    assign wrong_target = (op.op_class == OPC_BRANCH) && op.indirect
+                       && (vaddr_t'(i_slot.a) != op.prediction.target);
 
-    always_comb begin
-        if (taken) begin
-            o_mispredict = i_slot.valid && miss_if_taken;
-        end else begin
-            o_mispredict = i_slot.valid && miss_if_not_taken;
-        end
-    end
+    assign o_mispredict = i_slot.valid && (wrong_way || wrong_target);
 
 endmodule

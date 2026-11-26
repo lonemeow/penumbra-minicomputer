@@ -89,7 +89,11 @@ package penumbra4_pkg;
     // ── A prediction ────────────────────────────────────────────
     // What fetch did after an instruction: went on to the next word, or
     // to a predicted target. EX's resolve checks it against where the op
-    // goes.
+    // goes. A direct transfer predicted taken is predicted to its own
+    // target: the front end checks a predicted direct target against the
+    // instruction's before the op is queued. Resolve checks a direct
+    // transfer's direction alone, so a wrong direct target that reached it
+    // would run the wrong path unnoticed.
     typedef struct packed {
         logic   taken;
         vaddr_t target;       // where fetch went, when taken

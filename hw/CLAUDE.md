@@ -491,7 +491,8 @@ exposed external bus.
 - `penumbra4_resolve_test.sv` — `penumbra4_resolve` with the slot
   fields it reads as ports and every other bit of the slot from a junk
   input, for `tb_penumbra4_resolve` (the control inputs swept
-  exhaustively against a model in the plain compare-after-select form).
+  exhaustively against a model that compares addresses, so a pass shows
+  the direction check misses nothing an address compare would catch).
 - `unified_bus_mem.sv` — bus-shaped unified ROM/RAM device (region-
   compressed map, simple bus device, `+rom_hex=`).
 - `unified_mem.sv` — dual-port flat stand-in for core-level bring-up
