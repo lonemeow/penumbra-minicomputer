@@ -1742,6 +1742,16 @@ FPGA_LINT_DDR3_nexysvideo = hw/rtl/sim/nexysvideo/nexysvideo_ddr3.sv hw/rtl/sim/
 fpga_lint_src_nexysvideo  = $(filter-out $(SRC_UBERDDR3) $(FPGA_RTL)/nexysvideo/nexysvideo_ddr3.sv,$(1)) \
                             $(FPGA_LINT_DDR3_nexysvideo)
 
+# A top's sources as they build under one core: $(call fpga_src_as_core,
+# <core>,<top>). The gen2 tops serve gen2 and gen2.5 alike, so their
+# lists take the core set from SRC_CORE, which follows CORE; lint covers
+# every top in one invocation, whatever CORE it was given, so it binds
+# the core for each. The binding is safe because foreach's variable
+# shadows CORE only while the list expands, a command-line CORE
+# included, and CORE_BASE is not read: every core it binds has a core
+# set of its own.
+fpga_src_as_core = $(foreach CORE,$(1),$(FPGA_SRC_$(2)))
+
 # Ladder linearity sweep — drives the modulator against a swept model
 # of the board's resistor ladder and reports in-band distortion per
 # configuration. An investigation tool, not a regression test: it prints
@@ -1761,20 +1771,26 @@ audio-sweep:
 .PHONY: fpga flash fpga-lint
 
 # Lint covers every registered top (plus the bring-up probes)
-# regardless of TOP. Use Verilator --lint-only with each family's
-# primitive stubs.
-fpga-lint: $(FPGA_SRC_ulx3s_penumbra1_top) $(FPGA_SRC_ulx3s_penumbra2_probe_top) $(FPGA_SRC_ulx3s_penumbra2_top) $(FPGA_SRC_ulx3s_penumbra3_top) $(FPGA_SRC_ulx3s_penumbra4_top) $(FPGA_SRC_ulx3s_video_test_top) $(FPGA_SRC_ulx3s_audio_test_top) $(FPGA_LINT_STUBS) \
-           $(FPGA_SRC_nexysvideo_uart_test_top) $(FPGA_SRC_nexysvideo_penumbra2_top) \
+# regardless of TOP, a sub-variant as its base top built from its own
+# core set with its variant's define. Use Verilator --lint-only with each
+# family's primitive stubs.
+fpga-lint: $(FPGA_SRC_ulx3s_penumbra1_top) $(call fpga_src_as_core,penumbra2,ulx3s_penumbra2_probe_top) $(call fpga_src_as_core,penumbra2,ulx3s_penumbra2_top) $(call fpga_src_as_core,penumbra2_5,ulx3s_penumbra2_top) $(FPGA_SRC_ulx3s_penumbra3_top) $(FPGA_SRC_ulx3s_penumbra4_top) $(FPGA_SRC_ulx3s_video_test_top) $(FPGA_SRC_ulx3s_audio_test_top) $(FPGA_LINT_STUBS) \
+           $(FPGA_SRC_nexysvideo_uart_test_top) $(call fpga_src_as_core,penumbra2,nexysvideo_penumbra2_top) \
+           $(call fpga_src_as_core,penumbra2_5,nexysvideo_penumbra2_top) \
            $(FPGA_SRC_nexysvideo_penumbra3_top) $(FPGA_SRC_nexysvideo_penumbra4_top) $(FPGA_LINT_STUBS_xc7)
 	$(DOCKER_RUN) $(DOCKER_IMAGE) --lint-only -Wall -Wno-fatal \
 		-Wno-PINMISSING -Wno-PINCONNECTEMPTY \
 		$(FPGA_SRC_ulx3s_penumbra1_top) $(FPGA_LINT_STUBS) --top ulx3s_penumbra1_top
 	$(DOCKER_RUN) $(DOCKER_IMAGE) --lint-only -Wall -Wno-fatal \
 		-Wno-PINMISSING -Wno-PINCONNECTEMPTY \
-		$(FPGA_SRC_ulx3s_penumbra2_probe_top) $(FPGA_LINT_STUBS) --top ulx3s_penumbra2_probe_top
+		$(call fpga_src_as_core,penumbra2,ulx3s_penumbra2_probe_top) $(FPGA_LINT_STUBS) --top ulx3s_penumbra2_probe_top
 	$(DOCKER_RUN) $(DOCKER_IMAGE) --lint-only -Wall -Wno-fatal \
 		-Wno-PINMISSING -Wno-PINCONNECTEMPTY \
-		$(FPGA_SRC_ulx3s_penumbra2_top) $(FPGA_LINT_STUBS) --top ulx3s_penumbra2_top
+		$(call fpga_src_as_core,penumbra2,ulx3s_penumbra2_top) $(FPGA_LINT_STUBS) --top ulx3s_penumbra2_top
+	$(DOCKER_RUN) $(DOCKER_IMAGE) --lint-only -Wall -Wno-fatal \
+		-Wno-PINMISSING -Wno-PINCONNECTEMPTY \
+		-DPENUMBRA_CPU_VARIANT=$(CPU_VARIANT_penumbra2_5) \
+		$(call fpga_src_as_core,penumbra2_5,ulx3s_penumbra2_top) $(FPGA_LINT_STUBS) --top ulx3s_penumbra2_top
 	$(DOCKER_RUN) $(DOCKER_IMAGE) --lint-only -Wall -Wno-fatal \
 		-Wno-PINMISSING -Wno-PINCONNECTEMPTY \
 		$(FPGA_SRC_ulx3s_penumbra3_top) $(FPGA_LINT_STUBS) --top ulx3s_penumbra3_top
@@ -1792,7 +1808,12 @@ fpga-lint: $(FPGA_SRC_ulx3s_penumbra1_top) $(FPGA_SRC_ulx3s_penumbra2_probe_top)
 		$(FPGA_SRC_nexysvideo_uart_test_top) $(FPGA_LINT_STUBS_xc7) --top nexysvideo_uart_test_top
 	$(DOCKER_RUN) $(DOCKER_IMAGE) --lint-only -Wall -Wno-fatal \
 		-Wno-PINMISSING -Wno-PINCONNECTEMPTY \
-		$(call fpga_lint_src_nexysvideo,$(FPGA_SRC_nexysvideo_penumbra2_top)) \
+		$(call fpga_lint_src_nexysvideo,$(call fpga_src_as_core,penumbra2,nexysvideo_penumbra2_top)) \
+		$(FPGA_LINT_STUBS_xc7) --top nexysvideo_penumbra2_top
+	$(DOCKER_RUN) $(DOCKER_IMAGE) --lint-only -Wall -Wno-fatal \
+		-Wno-PINMISSING -Wno-PINCONNECTEMPTY \
+		-DPENUMBRA_CPU_VARIANT=$(CPU_VARIANT_penumbra2_5) \
+		$(call fpga_lint_src_nexysvideo,$(call fpga_src_as_core,penumbra2_5,nexysvideo_penumbra2_top)) \
 		$(FPGA_LINT_STUBS_xc7) --top nexysvideo_penumbra2_top
 	$(DOCKER_RUN) $(DOCKER_IMAGE) --lint-only -Wall -Wno-fatal \
 		-Wno-PINMISSING -Wno-PINCONNECTEMPTY \
