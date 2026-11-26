@@ -148,6 +148,58 @@ Open:
   under `hw/rtl`. Until they are cleared the target can report but not
   gate.
 
+## Hardware: the top-level Makefile carries every generation's specifics
+
+The top-level `Makefile` is 2070 lines, 223 of which name a generation
+(at `a766d7a4b56f`). What one generation needs is spread across the
+whole file rather than kept together:
+
+- its core and machine source sets (`SRC_CORE_<gen>`,
+  `SRC_MACHINE_<gen>`), and for a sub-variant its fork list and variant
+  define (`PENUMBRA2_FORKED`, `CPU_VARIANT_<variant>`);
+- its module testbenches, in `MODULE_TESTS` and `VARIANT_MODULE_TESTS`
+  beside every other generation's;
+- its RTL console, an `ifeq` chain on `CORE_BASE` with an arm per
+  generation (`SIMRTL_*`), and gen1's microcode step repeated in each
+  recipe that needs it;
+- its program runners and capabilities (`RUNNER_MOD_`, `RUNNER_TBS_`,
+  `RUNNER_PROVIDES_`, `RUNNER_DROPS_`);
+- its board tops: entries in `FPGA_TOPS` and `FPGA_ROM_TOPS`, a source
+  list per top (17 `FPGA_SRC_*`), constraints (`XDC_`, `LPF_`,
+  `PREPACK_`), placement seeds and SDRAM stacks;
+- its lint: one hand-written recipe block per top, 13 near-copies.
+
+Adding a generation means editing all of these, and each rule that
+spans generations lists the tops by hand, so the lists drift from the
+registry: until `a766d7a4b56f` the gen2 tops linted against gen3's core
+and the run stopped there, the gen2.5 tops were never linted, and the
+four gen3 phase-0 probe tops in the registry still are not.
+
+The shape wanted: each generation's facts in a fragment of its own,
+included by generation (sketched as `include $(generation)/$(core).mk`),
+and the top level written once over what the fragments define, with
+the console, the runners, the board tops and lint derived from the
+registry rather than listed. The gen3 phase-0 probes are dropped rather
+than carried into it: four tops under `hw/rtl/fpga/ulx3s/`, their
+registry entries and source lists, and the build instructions in
+`doc/internals/penumbra3/phase0-probes.md` and
+`doc/internals/ulx3s/overview.md`.
+
+Open:
+
+- Targets that span generations need every generation's facts in one
+  run: `fpga-lint`, `test-modules`, and the registry's
+  unknown-combination check. An include keyed on `CORE` alone does not
+  give them that. Either every fragment is included, each defining its
+  facts under its own names with the top level selecting by `CORE`, or
+  only the selected one is, and the spanning targets recurse once per
+  generation.
+- Where the fragments live, and whether a sub-variant (gen2.5) has its
+  own or a section in its base's.
+- `doc/internals/build-system.md` describes the current layout ("The
+  four axes", "FPGA top naming and source composition") and changes
+  with it.
+
 ## Ruled out
 
 - **One device module shared by the board tops.** Extracting the
