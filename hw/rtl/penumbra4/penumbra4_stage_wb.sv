@@ -68,72 +68,73 @@ module penumbra4_stage_wb
 
     assign y = i_pair.y;
 
+    // An effect's contents load every cycle from the pair MEM2 holds, and
+    // only its enable, valid bit or count takes the decision to commit
+    // (doc/internals/penumbra4/structure.md, "The stage contract"), so
+    // whatever reads an effect reads its enable first.
+    logic commits;      // the pair leaves MEM2 for WB's effects
+    logic retires;      // it commits, and takes no trap
+    logic writes_dst;   // its op writes dst through the first port
+
+    assign commits    = y.valid && !y.access_pending && !effects_q.flush;
+    assign retires    = commits && !y.op.fault.valid;
+    assign writes_dst = (y.op.op_class inside {OPC_ALU, OPC_BRANCH, OPC_MEM, OPC_RDSPR,
+                                               OPC_RDSYS, OPC_FUNIT})
+                     || (y.op.op_class == OPC_WRSPR && y.op.spr == SPR_USP);
+
     always_comb begin
-        effects_d = '0;
-
-        if (y.valid && !y.access_pending && !effects_q.flush) begin
-            effects_d.committed = i_pair;
-
-            if (y.op.fault.valid) begin
-                effects_d.status_write.trap = 1'b1;
-                effects_d.status_write.epc  = y.op.pc;
-                effects_d.redirect.valid     = 1'b1;
-                effects_d.redirect.to_vector = 1'b1;
-                effects_d.redirect.vector    = y.op.fault.vector;
-                effects_d.flush              = 1'b1;
-                effects_d.prog_end           = (y.op.fault.vector == VEC_BREAK);
-            end else begin
-                effects_d.retire_count = 2'd1;
-
-                case (y.op.op_class)
-                    OPC_ALU, OPC_BRANCH, OPC_MEM, OPC_RDSPR, OPC_RDSYS: begin
-                        effects_d.reg_write[0] = reg_write(y.op.dst, y.result, i_supervisor);
-                    end
-                    OPC_FUNIT: begin
-                        effects_d.reg_write[0] = reg_write(y.op.dst, y.result, i_supervisor);
-                        effects_d.reg_write[1] = reg_write(y.op.dst2, y.result2, i_supervisor);
-                    end
-                    OPC_WRSPR: begin
-                        if (y.op.spr == SPR_USP) begin
-                            effects_d.reg_write[0] = reg_write(y.op.dst, y.result, i_supervisor);
-                        end else begin
-                            effects_d.status_write.spr_en    = 1'b1;
-                            effects_d.status_write.spr       = y.op.spr;
-                            effects_d.status_write.spr_value = y.result;
-                        end
-                    end
-                    OPC_IRQ_MASK: begin
-                        effects_d.status_write.irq_mask_en = 1'b1;
-                        effects_d.status_write.irq_enable  = y.op.irq_enable;
-                    end
-                    OPC_ERET: begin
-                        effects_d.status_write.eret = 1'b1;
-                        effects_d.redirect.valid    = 1'b1;
-                        effects_d.redirect.target   = vaddr_t'(i_epc);
-                        effects_d.flush             = 1'b1;
-                    end
-                    OPC_WRSYS: begin
-                        effects_d.redirect.valid  = 1'b1;
-                        effects_d.redirect.target = y.op.pc + vaddr_t'(4);
-                        effects_d.flush           = 1'b1;
-                    end
-                    default: begin
-                    end
-                endcase
-
-                if (y.op.writes_flags && y.op.op_class != OPC_ERET) begin
-                    effects_d.status_write.flags_en = 1'b1;
-                    effects_d.status_write.flags    = y.flags;
-                end
-            end
+        effects_d.committed               = i_pair;
+        effects_d.reg_write[0]            = reg_write(y.op.dst, y.result, i_supervisor);
+        effects_d.reg_write[1]            = reg_write(y.op.dst2, y.result2, i_supervisor);
+        effects_d.status_write.flags      = y.flags;
+        effects_d.status_write.epc        = y.op.pc;
+        effects_d.status_write.spr        = y.op.spr;
+        effects_d.status_write.spr_value  = y.result;
+        effects_d.status_write.irq_enable = y.op.irq_enable;
+        effects_d.redirect.to_vector      = y.op.fault.valid;
+        effects_d.redirect.vector         = y.op.fault.vector;
+        if (y.op.op_class == OPC_ERET) begin
+            effects_d.redirect.target = vaddr_t'(i_epc);
+        end else begin
+            effects_d.redirect.target = y.op.pc + vaddr_t'(4);
         end
+
+        effects_d.committed.x.valid        = 1'b0;
+        effects_d.committed.y.valid        = commits;
+        effects_d.reg_write[0].en          = retires && writes_dst && y.op.dst.en;
+        effects_d.reg_write[1].en          = retires && (y.op.op_class == OPC_FUNIT) && y.op.dst2.en;
+        effects_d.status_write.trap        = commits && y.op.fault.valid;
+        effects_d.status_write.eret        = retires && (y.op.op_class == OPC_ERET);
+        effects_d.status_write.spr_en      = retires && (y.op.op_class == OPC_WRSPR)
+                                          && (y.op.spr != SPR_USP);
+        effects_d.status_write.irq_mask_en = retires && (y.op.op_class == OPC_IRQ_MASK);
+        effects_d.status_write.flags_en    = retires && y.op.writes_flags
+                                          && (y.op.op_class != OPC_ERET);
+        effects_d.redirect.valid           = commits
+                                          && (y.op.fault.valid
+                                              || y.op.op_class inside {OPC_ERET, OPC_WRSYS});
+        effects_d.flush                    = effects_d.redirect.valid;
+        effects_d.retire_count             = {1'b0, retires};
+        effects_d.prog_end                 = commits && y.op.fault.valid
+                                          && (y.op.fault.vector == VEC_BREAK);
     end
 
     always_ff @(posedge i_clk) begin
+        effects_q <= effects_d;
         if (i_rst) begin
-            effects_q <= '0;
-        end else begin
-            effects_q <= effects_d;
+            effects_q.committed.x.valid        <= 1'b0;
+            effects_q.committed.y.valid        <= 1'b0;
+            effects_q.reg_write[0].en          <= 1'b0;
+            effects_q.reg_write[1].en          <= 1'b0;
+            effects_q.status_write.trap        <= 1'b0;
+            effects_q.status_write.eret        <= 1'b0;
+            effects_q.status_write.spr_en      <= 1'b0;
+            effects_q.status_write.irq_mask_en <= 1'b0;
+            effects_q.status_write.flags_en    <= 1'b0;
+            effects_q.redirect.valid           <= 1'b0;
+            effects_q.flush                    <= 1'b0;
+            effects_q.retire_count             <= '0;
+            effects_q.prog_end                 <= 1'b0;
         end
     end
 
