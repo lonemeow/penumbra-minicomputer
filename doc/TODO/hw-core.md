@@ -356,8 +356,11 @@ resolves nothing below a few MHz, so what it answers is "is there a
 usable seed, and is it the pinned one" rather than "did this change
 help".
 
-**No critical path on any top contains an audio cell on the CPU
-clock**, which is the domain that binds. The 60 MHz domain is a
+**No critical path on any of the three tops contains an audio cell on
+the CPU clock**, which is the domain that binds; gen4's ULX3S top does
+on half its seeds
+([audio FIFO occupancy](#hardware-the-audio-fifos-occupancy-limits-gen4s-cpu-clock-on-the-ulx3s)).
+The 60 MHz domain is a
 different matter — on some seeds its critical path runs
 `u_audio.chan_en_a2` through the mixer's phase adder — but that domain
 clears with 12-18% in hand, so it is not what costs the design margin.
@@ -537,6 +540,58 @@ choice rather than an oversight, and a design resolving faults a cycle
 later does not have this shape: gen3 launches the TLB read in MEM1 and
 takes its verdict in MEM2
 ([mem-stage](../internals/penumbra3/mem-stage.md)).
+
+## Hardware: the audio FIFOs' occupancy limits gen4's CPU clock on the ULX3S
+
+On gen4's ULX3S top the CPU clock's critical path is in the audio
+device on five seeds of ten (seeds 0–9, 2026-11-26, at
+`74b35a54ece5`). It starts at a channel FIFO's synchronized read
+pointer and runs through the register side's occupancy:
+
+```
+audio_chan_fifo.rd_gray_r2 → from_gray → used = wr_q - rd_in_wr
+  → used != DEPTH → the push's write enable at the FIFO's block RAM
+  → o_level >= the channel's watermark → audio.irq_status_q
+```
+
+17.6–19.1 ns, 66–73% of it routing; the other five seeds end in the
+fetch queue's entries, at 78–85% routing. Every seed still clears the
+37.5 MHz CPU clock, so what the cone sets is the ceiling on the seeds
+whose core paths placed shorter.
+
+The cone runs unregistered from a synchronizer to a write enable. The
+FIFO's header argues that a stale read pointer only under-reports free
+space, so a register stage on the decoded pointer is safe for the same
+reason: a push still never overruns. A register on `used` would not
+be, because it would be stale on the write pointer too, and a push in
+the cycle after another would see the space the first one took.
+
+Open: whether the stage, the device's placement, or neither is worth
+taking once gen4's fmax is the question.
+
+## Hardware: the bus address fans out to every device RAM on the Nexys Video
+
+On gen4's Nexys Video top the CPU clock's (`clk_mmcm`, 12.5 ns) worst
+paths are single nets, from the bus master's address register
+(`u_uncore/u_bus_master/addr_q`) to the address pins of device block
+RAMs — the Ethernet receive slots and the framebuffer — with no logic
+between. The worst takes 10.99–11.55 ns, 96% of it routing, and one
+address bit drives up to 358 loads, though Vivado already replicates
+some (`addr_q_reg[3]_rep__2`). Slack was 0.761 ns at `a581211e584b` and
+0.333 ns at `74b35a54ece5` (2026-11-26), on the same family of paths;
+one placement a side cannot attribute the difference to the change
+between them. The core's own paths are not among the worst.
+
+The shape is the bus's: a device RAM's CPU-side port takes its address
+from the bus address directly (the framebuffer `i_addr[16:2]`, the
+receive slots the offset into their aperture), so every bus device
+with a RAM hangs off the one register, wherever the placer puts the
+device.
+
+Open: the CPU clock's fmax on this board is unmeasured, since passing
+slack is not fmax. The levers are an address register replicated per
+device, or one inside each device, which moves that device's RAM read
+a cycle later.
 
 ## Hardware: memories must map the same way under yosys and Vivado
 
