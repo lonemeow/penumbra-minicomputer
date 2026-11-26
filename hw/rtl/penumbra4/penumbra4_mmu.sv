@@ -33,11 +33,23 @@ module penumbra4_mmu
     paddr_t fetch_paddr_q;
     paddr_t data_paddr_q;
 
+    // The fetch side translates every cycle, not only when IF1 launches.
+    // That is safe because IF2 holds nothing: it reads a fetch's verdict
+    // only in the cycle right after the launch, and in that cycle the
+    // register holds the launched address, whatever it loaded in other
+    // cycles. Loading only on the launch would put the launch decision,
+    // which IF1 makes behind both redirects and so late, on the enable of
+    // every flop here.
+    //
+    // The data side cannot do the same. MEM2 can hold its pair for many
+    // cycles and reads the verdict in each of them, so the verdict has to
+    // stay the one its own launch produced until the next launch.
     always_ff @(posedge i_clk) begin
-        if (i_fetch_launch) begin
-            fetch_paddr_q <= paddr_t'(i_fetch_vaddr);
-        end
+        fetch_paddr_q <= paddr_t'(i_fetch_vaddr);
     end
+
+    logic unused_fetch_launch;
+    assign unused_fetch_launch = i_fetch_launch;
 
     always_ff @(posedge i_clk) begin
         if (i_data_launch) begin

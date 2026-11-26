@@ -52,16 +52,22 @@ module penumbra4_icache
     word_t       word_q, word_d;
     logic        fault_q;
 
+    // The request's fields load in every cycle the L1-I is idle, whether
+    // or not a request comes, and only the valid bit waits for the
+    // request. That is safe because a request comes only while the L1-I
+    // is idle (asserted below): the cycle it arrives is one in which its
+    // fields load, they hold from then until the done, and the uncore
+    // reads them only while the valid bit is up. Loading the fields only
+    // on the request would put IF2's request, which carries the front
+    // end's flush and the lookup's verdict, both late, on the enable of
+    // every flop here (doc/internals/coding-standards.md, "Rules for new
+    // modules").
     always_comb begin
-        valid_d = valid_q;
-        req_d   = req_q;
-        if (i_uc_done) begin
-            valid_d = 1'b0;
-        end
-        if (i_miss_req || i_vector_req) begin
-            valid_d         = 1'b1;
-            req_d           = '0;
-            req_d.byte_en   = 4'b1111;
+        req_d = req_q;
+        if (!valid_q) begin
+            req_d.we      = 1'b0;
+            req_d.byte_en = 4'b1111;
+            req_d.wdata   = '0;
             if (i_vector_req) begin
                 req_d.addr      = i_vector_addr;
                 req_d.cacheable = 1'b0;
@@ -69,6 +75,14 @@ module penumbra4_icache
                 req_d.addr      = i_miss_addr;
                 req_d.cacheable = i_miss_cacheable;
             end
+        end
+
+        valid_d = valid_q;
+        if (i_uc_done) begin
+            valid_d = 1'b0;
+        end
+        if (i_miss_req || i_vector_req) begin
+            valid_d = 1'b1;
         end
     end
 
