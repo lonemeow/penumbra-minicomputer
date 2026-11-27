@@ -488,6 +488,13 @@ exposed external bus.
   the encoding tables, checking the fields the op's class gives meaning;
   Format R swept exhaustively, the others over every opcode and register
   against edge and random immediates).
+- `penumbra4_front_end_test.sv` — IF1, IF2 and the fetch queue wired
+  as the core wires them, for `tb_penumbra4_front_end` (a cycle model of
+  IF1's steering, IF2's decisions and the queue's count, and beside it a
+  check that the queue's head shows the program's words in order from
+  each redirect, over an L1-I, MMU, ID, EX and WB played by their
+  contracts; coverage of each source IF1 steers by, the access paths
+  and each fetch fault).
 - `penumbra4_fetch_queue_test.sv` — `penumbra4_fetch_queue` built one
   line deep, as the core builds it, and two lines deep, which alone
   enqueues and dequeues in one cycle, for `tb_penumbra4_fetch_queue`

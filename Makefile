@@ -410,6 +410,7 @@ MODULE_TESTS = \
     penumbra3_branch_predictor_test:tb_penumbra3_branch_predictor \
     penumbra3_store_buffer \
     penumbra4_decode_test:tb_penumbra4_decode \
+    penumbra4_front_end_test:tb_penumbra4_front_end \
     penumbra4_fetch_queue_test:tb_penumbra4_fetch_queue \
     penumbra4_mem_wb_test:tb_penumbra4_mem_wb \
     penumbra4_resolve_test:tb_penumbra4_resolve \
