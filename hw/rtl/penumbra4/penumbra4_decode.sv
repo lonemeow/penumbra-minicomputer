@@ -219,20 +219,24 @@ module penumbra4_decode
             end
 
             // ── Format M ────────────────────────────────────────
+            // The encoding lists no access of size 11, so that form keeps
+            // the illegal-instruction trap the op starts as.
             FMT_M: begin
-                op.op_class    = OPC_MEM;
-                op.fault       = '0;
-                op.alu_fn      = ALU_ADD;
-                op.b_is_imm    = 1'b1;
-                op.imm         = {{16{i_insn.m.offset16[15]}}, i_insn.m.offset16};
-                op.src_a       = reg_ref(i_insn.m.rb);
-                op.size        = i_insn.m.size;
-                op.sign_extend = i_insn.m.sign_extend;
-                op.store       = !i_insn.m.load;
-                if (i_insn.m.load) begin
-                    op.dst   = reg_ref(i_insn.m.rd);
-                end else begin
-                    op.src_b = reg_ref(i_insn.m.rd);
+                if (i_insn.m.size inside {MEM_SZ_BYTE, MEM_SZ_HALF, MEM_SZ_WORD}) begin
+                    op.op_class    = OPC_MEM;
+                    op.fault       = '0;
+                    op.alu_fn      = ALU_ADD;
+                    op.b_is_imm    = 1'b1;
+                    op.imm         = {{16{i_insn.m.offset16[15]}}, i_insn.m.offset16};
+                    op.src_a       = reg_ref(i_insn.m.rb);
+                    op.size        = i_insn.m.size;
+                    op.sign_extend = i_insn.m.sign_extend;
+                    op.store       = !i_insn.m.load;
+                    if (i_insn.m.load) begin
+                        op.dst   = reg_ref(i_insn.m.rd);
+                    end else begin
+                        op.src_b = reg_ref(i_insn.m.rd);
+                    end
                 end
             end
 
