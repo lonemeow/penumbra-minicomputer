@@ -69,7 +69,7 @@ module penumbra4_front_end_test
     output logic [HEAD_WIDTH-1:0][3:0]       o_head_class,
     output logic [HEAD_WIDTH-1:0]            o_head_fault_valid,
     output logic [HEAD_WIDTH-1:0][3:0]       o_head_fault_vector,
-    output logic [HEAD_WIDTH-1:0][3:0]       o_head_fault_mmu_type,
+    output logic [HEAD_WIDTH-1:0][3:0]       o_head_fault_status_type,
     output logic [HEAD_WIDTH-1:0][2:0]       o_head_fault_access,
     input  logic [1:0]                       i_taken,
 
@@ -166,13 +166,13 @@ module penumbra4_front_end_test
 
     always_comb begin
         for (int k = 0; k < HEAD_WIDTH; k++) begin
-            o_head_pc[k]             = queue_head[k].pc;
-            o_head_imm[k]            = queue_head[k].imm;
-            o_head_class[k]          = queue_head[k].op_class;
-            o_head_fault_valid[k]    = queue_head[k].fault.valid;
-            o_head_fault_vector[k]   = queue_head[k].fault.vector;
-            o_head_fault_mmu_type[k] = queue_head[k].fault.mmu_type;
-            o_head_fault_access[k]   = queue_head[k].fault.access;
+            o_head_pc[k]                = queue_head[k].pc;
+            o_head_imm[k]               = queue_head[k].imm;
+            o_head_class[k]             = queue_head[k].op_class;
+            o_head_fault_valid[k]       = queue_head[k].fault.valid;
+            o_head_fault_vector[k]      = queue_head[k].fault.vector;
+            o_head_fault_status_type[k] = queue_head[k].fault.status_type;
+            o_head_fault_access[k]      = queue_head[k].fault.access;
         end
     end
 

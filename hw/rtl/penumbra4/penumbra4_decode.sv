@@ -28,10 +28,10 @@ module penumbra4_decode
 
     function automatic fault_t trap_of(vector_t vector);
         fault_t fault;
-        fault          = '0;
-        fault.valid    = 1'b1;
-        fault.vector   = vector;
-        fault.mmu_type = FAULT_NONE;
+        fault             = '0;
+        fault.valid       = 1'b1;
+        fault.vector      = vector;
+        fault.status_type = FAULT_NONE;
         return fault;
     endfunction
 

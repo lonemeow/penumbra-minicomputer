@@ -74,7 +74,7 @@ struct Ref {
 
 struct Fault {
     bool valid;
-    int  vector, mmu_type, access;
+    int  vector, status_type, access;
 };
 
 // What ID reads of an op in flight.
@@ -373,29 +373,29 @@ struct Bench {
         dut->i_hold  = hold;
         dut->i_flush = flush;
 
-        dut->i_head_valid     = (CData)((rnd.next() & 6u) | (h.valid ? 1u : 0u));
-        dut->i_op_class       = (CData)h.op_class;
-        dut->i_src_a_en       = h.src_a.en;
-        dut->i_src_a_user     = h.src_a.user;
-        dut->i_src_a_index    = (CData)h.src_a.index;
-        dut->i_src_b_en       = h.src_b.en;
-        dut->i_src_b_user     = h.src_b.user;
-        dut->i_src_b_index    = (CData)h.src_b.index;
-        dut->i_dst_en         = h.dst.en;
-        dut->i_dst_user       = h.dst.user;
-        dut->i_dst_index      = (CData)h.dst.index;
-        dut->i_dst2_en        = h.dst2.en;
-        dut->i_dst2_user      = h.dst2.user;
-        dut->i_dst2_index     = (CData)h.dst2.index;
-        dut->i_reads_flags    = h.reads_flags;
-        dut->i_writes_flags   = h.writes_flags;
-        dut->i_privileged     = h.privileged;
-        dut->i_spr            = (CData)h.spr;
-        dut->i_pc             = h.pc;
-        dut->i_fault_valid    = h.fault.valid;
-        dut->i_fault_vector   = (CData)h.fault.vector;
-        dut->i_fault_mmu_type = (CData)h.fault.mmu_type;
-        dut->i_fault_access   = (CData)h.fault.access;
+        dut->i_head_valid        = (CData)((rnd.next() & 6u) | (h.valid ? 1u : 0u));
+        dut->i_op_class          = (CData)h.op_class;
+        dut->i_src_a_en          = h.src_a.en;
+        dut->i_src_a_user        = h.src_a.user;
+        dut->i_src_a_index       = (CData)h.src_a.index;
+        dut->i_src_b_en          = h.src_b.en;
+        dut->i_src_b_user        = h.src_b.user;
+        dut->i_src_b_index       = (CData)h.src_b.index;
+        dut->i_dst_en            = h.dst.en;
+        dut->i_dst_user          = h.dst.user;
+        dut->i_dst_index         = (CData)h.dst.index;
+        dut->i_dst2_en           = h.dst2.en;
+        dut->i_dst2_user         = h.dst2.user;
+        dut->i_dst2_index        = (CData)h.dst2.index;
+        dut->i_reads_flags       = h.reads_flags;
+        dut->i_writes_flags      = h.writes_flags;
+        dut->i_privileged        = h.privileged;
+        dut->i_spr               = (CData)h.spr;
+        dut->i_pc                = h.pc;
+        dut->i_fault_valid       = h.fault.valid;
+        dut->i_fault_vector      = (CData)h.fault.vector;
+        dut->i_fault_status_type = (CData)h.fault.status_type;
+        dut->i_fault_access      = (CData)h.fault.access;
 
         uint32_t valid = 0, cls = 0, dst_en = 0, dst_user = 0, dst_index = 0;
         uint32_t dst2_en = 0, dst2_user = 0, dst2_index = 0, wflags = 0;
@@ -470,7 +470,7 @@ struct Bench {
             diff("y.flags", dut->o_y_flags, (uint64_t)y.flags);
             diff("y.fault.valid", dut->o_y_fault_valid, y.fault.valid);
             diff("y.fault.vector", dut->o_y_fault_vector, (uint64_t)y.fault.vector);
-            diff("y.fault.mmu_type", dut->o_y_fault_mmu_type, (uint64_t)y.fault.mmu_type);
+            diff("y.fault.status_type", dut->o_y_fault_status_type, (uint64_t)y.fault.status_type);
             diff("y.fault.access", dut->o_y_fault_access, (uint64_t)y.fault.access);
             for (int w = 0; w < op_words; w++) {
                 char name[32];

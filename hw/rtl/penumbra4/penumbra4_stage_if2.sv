@@ -53,20 +53,20 @@ module penumbra4_stage_if2
     always_comb begin
         fetch_fault = '0;
         if (i_slot.pc[1:0] != 2'b00) begin
-            fetch_fault.valid    = 1'b1;
-            fetch_fault.vector   = VEC_ALIGN;
-            fetch_fault.mmu_type = FAULT_ALIGN;
-            fetch_fault.access   = ACC_EXEC;
+            fetch_fault.valid       = 1'b1;
+            fetch_fault.vector      = VEC_ALIGN;
+            fetch_fault.status_type = FAULT_ALIGN;
+            fetch_fault.access      = ACC_EXEC;
         end else if (i_fault != FAULT_NONE) begin
-            fetch_fault.valid    = 1'b1;
-            fetch_fault.vector   = fault_vec_of(i_fault);
-            fetch_fault.mmu_type = i_fault;
-            fetch_fault.access   = ACC_EXEC;
+            fetch_fault.valid       = 1'b1;
+            fetch_fault.vector      = fault_vec_of(i_fault);
+            fetch_fault.status_type = i_fault;
+            fetch_fault.access      = ACC_EXEC;
         end else if (i_slot.from_access && i_access_fault) begin
-            fetch_fault.valid    = 1'b1;
-            fetch_fault.vector   = VEC_BUS_FAULT;
-            fetch_fault.mmu_type = FAULT_BUS;
-            fetch_fault.access   = ACC_EXEC;
+            fetch_fault.valid       = 1'b1;
+            fetch_fault.vector      = VEC_BUS_FAULT;
+            fetch_fault.status_type = FAULT_BUS;
+            fetch_fault.access      = ACC_EXEC;
         end
     end
 

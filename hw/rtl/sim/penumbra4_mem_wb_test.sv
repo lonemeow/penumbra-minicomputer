@@ -47,7 +47,7 @@ module penumbra4_mem_wb_test
     input  logic [3:0]                i_sysreg,
     input  logic                      i_fault_valid,
     input  logic [3:0]                i_fault_vector,
-    input  logic [3:0]                i_fault_mmu_type,
+    input  logic [3:0]                i_fault_status_type,
     input  logic [2:0]                i_fault_access,
     input  logic [31:0]               i_a,
     input  logic [31:0]               i_b,
@@ -97,7 +97,7 @@ module penumbra4_mem_wb_test
     output logic [31:0]               o_committed_pc,
     output logic                      o_committed_fault_valid,
     output logic [3:0]                o_committed_fault_vector,
-    output logic [3:0]                o_committed_fault_mmu_type,
+    output logic [3:0]                o_committed_fault_status_type,
     output logic [2:0]                o_committed_fault_access,
     output logic [1:0]                o_write_en,
     output logic [1:0][3:0]           o_write_phys,
@@ -135,38 +135,38 @@ module penumbra4_mem_wb_test
     pair_t ex_pair;
 
     always_comb begin
-        ex_pair                       = i_ex_junk;
-        ex_pair.x.valid               = 1'b0;
-        ex_pair.y.valid               = i_ex_valid;
-        ex_pair.y.op.imm              = i_tag;
-        ex_pair.y.op.op_class         = op_class_e'(i_op_class);
-        ex_pair.y.op.store            = i_store;
-        ex_pair.y.op.size             = i_size;
-        ex_pair.y.op.sign_extend      = i_sign_extend;
-        ex_pair.y.op.dst              = ref_of(i_dst_en, i_dst_user, i_dst_index);
-        ex_pair.y.op.dst2             = ref_of(i_dst2_en, i_dst2_user, i_dst2_index);
-        ex_pair.y.op.writes_flags     = i_writes_flags;
-        ex_pair.y.op.spr              = i_spr;
-        ex_pair.y.op.irq_enable       = i_irq_enable;
-        ex_pair.y.op.pc               = i_pc;
-        ex_pair.y.op.cond             = i_cond;
-        ex_pair.y.op.indirect         = i_indirect;
-        ex_pair.y.op.target           = i_target;
-        ex_pair.y.op.sysdev           = i_sysdev;
-        ex_pair.y.op.sysreg           = i_sysreg;
-        ex_pair.y.op.fault.valid      = i_fault_valid;
-        ex_pair.y.op.fault.vector     = i_fault_vector;
-        ex_pair.y.op.fault.mmu_type   = i_fault_mmu_type;
-        ex_pair.y.op.fault.access     = i_fault_access;
-        ex_pair.y.a                   = i_a;
-        ex_pair.y.b                   = i_b;
-        ex_pair.y.result              = i_result;
-        ex_pair.y.result2             = i_result2;
-        ex_pair.y.flags               = flags_t'(i_flags);
-        ex_pair.y.addr                = i_addr;
-        ex_pair.y.byte_en             = '0;
-        ex_pair.y.wdata               = '0;
-        ex_pair.y.access_pending      = 1'b0;
+        ex_pair                        = i_ex_junk;
+        ex_pair.x.valid                = 1'b0;
+        ex_pair.y.valid                = i_ex_valid;
+        ex_pair.y.op.imm               = i_tag;
+        ex_pair.y.op.op_class          = op_class_e'(i_op_class);
+        ex_pair.y.op.store             = i_store;
+        ex_pair.y.op.size              = i_size;
+        ex_pair.y.op.sign_extend       = i_sign_extend;
+        ex_pair.y.op.dst               = ref_of(i_dst_en, i_dst_user, i_dst_index);
+        ex_pair.y.op.dst2              = ref_of(i_dst2_en, i_dst2_user, i_dst2_index);
+        ex_pair.y.op.writes_flags      = i_writes_flags;
+        ex_pair.y.op.spr               = i_spr;
+        ex_pair.y.op.irq_enable        = i_irq_enable;
+        ex_pair.y.op.pc                = i_pc;
+        ex_pair.y.op.cond              = i_cond;
+        ex_pair.y.op.indirect          = i_indirect;
+        ex_pair.y.op.target            = i_target;
+        ex_pair.y.op.sysdev            = i_sysdev;
+        ex_pair.y.op.sysreg            = i_sysreg;
+        ex_pair.y.op.fault.valid       = i_fault_valid;
+        ex_pair.y.op.fault.vector      = i_fault_vector;
+        ex_pair.y.op.fault.status_type = i_fault_status_type;
+        ex_pair.y.op.fault.access      = i_fault_access;
+        ex_pair.y.a                    = i_a;
+        ex_pair.y.b                    = i_b;
+        ex_pair.y.result               = i_result;
+        ex_pair.y.result2              = i_result2;
+        ex_pair.y.flags                = flags_t'(i_flags);
+        ex_pair.y.addr                 = i_addr;
+        ex_pair.y.byte_en              = '0;
+        ex_pair.y.wdata                = '0;
+        ex_pair.y.access_pending       = 1'b0;
     end
 
     logic          mem1_hold, mem2_hold, wb_hold;
@@ -247,14 +247,14 @@ module penumbra4_mem_wb_test
     assign o_access_wdata     = access.wdata;
 
     always_comb begin
-        o_committed_x_valid        = committed.x.valid;
-        o_committed_valid          = committed.y.valid;
-        o_committed_tag            = committed.y.op.imm;
-        o_committed_pc             = committed.y.op.pc;
-        o_committed_fault_valid    = committed.y.op.fault.valid;
-        o_committed_fault_vector   = committed.y.op.fault.vector;
-        o_committed_fault_mmu_type = committed.y.op.fault.mmu_type;
-        o_committed_fault_access   = committed.y.op.fault.access;
+        o_committed_x_valid           = committed.x.valid;
+        o_committed_valid             = committed.y.valid;
+        o_committed_tag               = committed.y.op.imm;
+        o_committed_pc                = committed.y.op.pc;
+        o_committed_fault_valid       = committed.y.op.fault.valid;
+        o_committed_fault_vector      = committed.y.op.fault.vector;
+        o_committed_fault_status_type = committed.y.op.fault.status_type;
+        o_committed_fault_access      = committed.y.op.fault.access;
         for (int p = 0; p < 2; p++) begin
             o_write_en[p]    = reg_write[p].en;
             o_write_phys[p]  = reg_write[p].phys;

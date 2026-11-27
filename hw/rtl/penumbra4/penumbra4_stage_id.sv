@@ -83,10 +83,10 @@ module penumbra4_stage_id
     always_comb begin
         op = i_head[0];
         if (op.privileged && !i_sr.s && !op.fault.valid) begin
-            op.fault          = '0;
-            op.fault.valid    = 1'b1;
-            op.fault.vector   = VEC_PRIV;
-            op.fault.mmu_type = FAULT_NONE;
+            op.fault             = '0;
+            op.fault.valid       = 1'b1;
+            op.fault.vector      = VEC_PRIV;
+            op.fault.status_type = FAULT_NONE;
         end
     end
 

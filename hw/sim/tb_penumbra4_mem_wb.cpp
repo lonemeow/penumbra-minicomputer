@@ -88,7 +88,7 @@ struct Ref {
 
 struct Fault {
     bool valid;
-    int  vector, mmu_type, access;
+    int  vector, status_type, access;
 };
 
 struct Slot {
@@ -538,38 +538,38 @@ struct Bench {
 
     void drive(bool rst, bool done, uint32_t done_word, bool done_fault) {
         fill_junk(dut->i_ex_junk, (int)dut->o_pair_bits, rnd);
-        dut->i_rst            = rst;
-        dut->i_ex_valid       = ex.valid;
-        dut->i_tag            = ex.tag;
-        dut->i_op_class       = (CData)ex.op_class;
-        dut->i_store          = ex.store;
-        dut->i_size           = (CData)ex.size;
-        dut->i_sign_extend    = ex.sign_extend;
-        dut->i_dst_en         = ex.dst.en;
-        dut->i_dst_user       = ex.dst.user;
-        dut->i_dst_index      = (CData)ex.dst.index;
-        dut->i_dst2_en        = ex.dst2.en;
-        dut->i_dst2_user      = ex.dst2.user;
-        dut->i_dst2_index     = (CData)ex.dst2.index;
-        dut->i_writes_flags   = ex.writes_flags;
-        dut->i_spr            = (CData)ex.spr;
-        dut->i_irq_enable     = ex.irq_enable;
-        dut->i_pc             = ex.pc;
-        dut->i_cond           = (CData)ex.cond;
-        dut->i_indirect       = ex.indirect;
-        dut->i_target         = ex.target;
-        dut->i_sysdev         = (CData)ex.sysdev;
-        dut->i_sysreg         = (CData)ex.sysreg;
-        dut->i_fault_valid    = ex.fault.valid;
-        dut->i_fault_vector   = (CData)ex.fault.vector;
-        dut->i_fault_mmu_type = (CData)ex.fault.mmu_type;
-        dut->i_fault_access   = (CData)ex.fault.access;
-        dut->i_a              = ex.a;
-        dut->i_b              = ex.b;
-        dut->i_result         = ex.result;
-        dut->i_result2        = ex.result2;
-        dut->i_flags          = (CData)ex.flags;
-        dut->i_addr           = ex.addr;
+        dut->i_rst               = rst;
+        dut->i_ex_valid          = ex.valid;
+        dut->i_tag               = ex.tag;
+        dut->i_op_class          = (CData)ex.op_class;
+        dut->i_store             = ex.store;
+        dut->i_size              = (CData)ex.size;
+        dut->i_sign_extend       = ex.sign_extend;
+        dut->i_dst_en            = ex.dst.en;
+        dut->i_dst_user          = ex.dst.user;
+        dut->i_dst_index         = (CData)ex.dst.index;
+        dut->i_dst2_en           = ex.dst2.en;
+        dut->i_dst2_user         = ex.dst2.user;
+        dut->i_dst2_index        = (CData)ex.dst2.index;
+        dut->i_writes_flags      = ex.writes_flags;
+        dut->i_spr               = (CData)ex.spr;
+        dut->i_irq_enable        = ex.irq_enable;
+        dut->i_pc                = ex.pc;
+        dut->i_cond              = (CData)ex.cond;
+        dut->i_indirect          = ex.indirect;
+        dut->i_target            = ex.target;
+        dut->i_sysdev            = (CData)ex.sysdev;
+        dut->i_sysreg            = (CData)ex.sysreg;
+        dut->i_fault_valid       = ex.fault.valid;
+        dut->i_fault_vector      = (CData)ex.fault.vector;
+        dut->i_fault_status_type = (CData)ex.fault.status_type;
+        dut->i_fault_access      = (CData)ex.fault.access;
+        dut->i_a                 = ex.a;
+        dut->i_b                 = ex.b;
+        dut->i_result            = ex.result;
+        dut->i_result2           = ex.result2;
+        dut->i_flags             = (CData)ex.flags;
+        dut->i_addr              = ex.addr;
 
         if (!verdict_live) verdict = {rnd.next(), rnd.chance(1, 2), rnd.below(16),
                                       rnd.chance(1, 2), rnd.next()};
@@ -640,10 +640,10 @@ struct Bench {
             diff("committed fault.valid", dut->o_committed_fault_valid, e.fault.valid);
             if (e.fault.valid) {
                 diff("committed fault.vector", dut->o_committed_fault_vector, (uint64_t)e.fault.vector);
-                diff("committed fault.mmu_type", dut->o_committed_fault_mmu_type,
-                     (uint64_t)e.fault.mmu_type);
+                diff("committed fault.status_type", dut->o_committed_fault_status_type,
+                     (uint64_t)e.fault.status_type);
                 // The access names the MMU's fault, so it means nothing without one.
-                if (e.fault.mmu_type != FAULT_NONE)
+                if (e.fault.status_type != FAULT_NONE)
                     diff("committed fault.access", dut->o_committed_fault_access,
                          (uint64_t)e.fault.access);
             }
@@ -727,9 +727,9 @@ struct Bench {
         }
         if (m1.valid && is_sysreg(m1.op_class) && !m1.fault.valid) {
             if (answer.unbuilt) {
-                m2_in.fault.valid    = true;
-                m2_in.fault.vector   = VEC_ILLEGAL;
-                m2_in.fault.mmu_type = FAULT_NONE;
+                m2_in.fault.valid       = true;
+                m2_in.fault.vector      = VEC_ILLEGAL;
+                m2_in.fault.status_type = FAULT_NONE;
             } else if (m1.op_class == OPC_RDSYS) {
                 m2_in.result = answer.rdata;
             }
@@ -848,14 +848,14 @@ struct Bench {
             if (next.write_en[0] && m2.dst.index == REG_SP)
                 (next.write_phys[0] == PHYS_SSP ? cov.write_ssp : cov.write_usp)++;
             if (next.write_en[1]) cov.write_dst2++;
-            if (m2.fault.valid && m2.fault.mmu_type == FAULT_ALIGN) cov.align_fault++;
-            if (m2.fault.valid && (m2.fault.mmu_type == FAULT_TLB_MISS
-                                   || m2.fault.mmu_type == FAULT_PROT)
+            if (m2.fault.valid && m2.fault.status_type == FAULT_ALIGN) cov.align_fault++;
+            if (m2.fault.valid && (m2.fault.status_type == FAULT_TLB_MISS
+                                   || m2.fault.status_type == FAULT_PROT)
                 && m2.op_class == OPC_MEM)
                 cov.translation_fault++;
             if (m2.fault.valid && m2.fault.vector == VEC_ILLEGAL && is_sysreg(m2.op_class))
                 cov.sysreg_unbuilt++;
-            if (m2.op_class == OPC_MEM && m2.fault.valid && m2.fault.mmu_type == FAULT_NONE)
+            if (m2.op_class == OPC_MEM && m2.fault.valid && m2.fault.status_type == FAULT_NONE)
                 cov.earlier_fault_kept++;
         }
         if (next.flush && m1.valid && m1.op_class == OPC_MEM && !m1.fault.valid

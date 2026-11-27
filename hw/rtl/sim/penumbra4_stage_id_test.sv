@@ -50,7 +50,7 @@ module penumbra4_stage_id_test
     input  logic [31:0]                       i_pc,
     input  logic                              i_fault_valid,
     input  logic [3:0]                        i_fault_vector,
-    input  logic [3:0]                        i_fault_mmu_type,
+    input  logic [3:0]                        i_fault_status_type,
     input  logic [2:0]                        i_fault_access,
 
     // The later stages' pairs: from junk, with what ID reads of each slot.
@@ -84,7 +84,7 @@ module penumbra4_stage_id_test
     output logic [$bits(op_t)-1:0]            o_y_op_rest,
     output logic                              o_y_fault_valid,
     output logic [3:0]                        o_y_fault_vector,
-    output logic [3:0]                        o_y_fault_mmu_type,
+    output logic [3:0]                        o_y_fault_status_type,
     output logic [2:0]                        o_y_fault_access,
     output logic [31:0]                       o_y_a,
     output logic [31:0]                       o_y_b,
@@ -117,21 +117,21 @@ module penumbra4_stage_id_test
     endfunction
 
     always_comb begin
-        head                       = i_head_junk;
-        head[0].op_class           = op_class_e'(i_op_class);
-        head[0].src_a              = ref_of(i_src_a_en, i_src_a_user, i_src_a_index);
-        head[0].src_b              = ref_of(i_src_b_en, i_src_b_user, i_src_b_index);
-        head[0].dst                = ref_of(i_dst_en, i_dst_user, i_dst_index);
-        head[0].dst2               = ref_of(i_dst2_en, i_dst2_user, i_dst2_index);
-        head[0].reads_flags        = i_reads_flags;
-        head[0].writes_flags       = i_writes_flags;
-        head[0].privileged         = i_privileged;
-        head[0].spr                = i_spr;
-        head[0].pc                 = i_pc;
-        head[0].fault.valid        = i_fault_valid;
-        head[0].fault.vector       = i_fault_vector;
-        head[0].fault.mmu_type     = i_fault_mmu_type;
-        head[0].fault.access       = i_fault_access;
+        head                      = i_head_junk;
+        head[0].op_class          = op_class_e'(i_op_class);
+        head[0].src_a             = ref_of(i_src_a_en, i_src_a_user, i_src_a_index);
+        head[0].src_b             = ref_of(i_src_b_en, i_src_b_user, i_src_b_index);
+        head[0].dst               = ref_of(i_dst_en, i_dst_user, i_dst_index);
+        head[0].dst2              = ref_of(i_dst2_en, i_dst2_user, i_dst2_index);
+        head[0].reads_flags       = i_reads_flags;
+        head[0].writes_flags      = i_writes_flags;
+        head[0].privileged        = i_privileged;
+        head[0].spr               = i_spr;
+        head[0].pc                = i_pc;
+        head[0].fault.valid       = i_fault_valid;
+        head[0].fault.vector      = i_fault_vector;
+        head[0].fault.status_type = i_fault_status_type;
+        head[0].fault.access      = i_fault_access;
 
         head_rest                  = head[0];
         head_rest.fault            = '0;
@@ -181,24 +181,24 @@ module penumbra4_stage_id_test
     );
 
     always_comb begin
-        o_x_valid          = pair.x.valid;
-        o_y_valid          = pair.y.valid;
-        y_rest             = pair.y.op;
-        y_rest.fault       = '0;
-        o_y_op_rest        = y_rest;
-        o_y_fault_valid    = pair.y.op.fault.valid;
-        o_y_fault_vector   = pair.y.op.fault.vector;
-        o_y_fault_mmu_type = pair.y.op.fault.mmu_type;
-        o_y_fault_access   = pair.y.op.fault.access;
-        o_y_a              = pair.y.a;
-        o_y_b              = pair.y.b;
-        o_y_flags          = pair.y.flags;
-        o_y_result         = pair.y.result;
-        o_y_result2        = pair.y.result2;
-        o_y_addr           = pair.y.addr;
-        o_y_byte_en        = pair.y.byte_en;
-        o_y_wdata          = pair.y.wdata;
-        o_y_access_pending = pair.y.access_pending;
+        o_x_valid             = pair.x.valid;
+        o_y_valid             = pair.y.valid;
+        y_rest                = pair.y.op;
+        y_rest.fault          = '0;
+        o_y_op_rest           = y_rest;
+        o_y_fault_valid       = pair.y.op.fault.valid;
+        o_y_fault_vector      = pair.y.op.fault.vector;
+        o_y_fault_status_type = pair.y.op.fault.status_type;
+        o_y_fault_access      = pair.y.op.fault.access;
+        o_y_a                 = pair.y.a;
+        o_y_b                 = pair.y.b;
+        o_y_flags             = pair.y.flags;
+        o_y_result            = pair.y.result;
+        o_y_result2           = pair.y.result2;
+        o_y_addr              = pair.y.addr;
+        o_y_byte_en           = pair.y.byte_en;
+        o_y_wdata             = pair.y.wdata;
+        o_y_access_pending    = pair.y.access_pending;
     end
 
     assign o_head_bits   = HEAD_WIDTH * $bits(op_t);

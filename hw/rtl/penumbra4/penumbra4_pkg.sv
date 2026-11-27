@@ -103,11 +103,16 @@ package penumbra4_pkg;
     // A fault or trap an op takes at WB. The stage that finds one sets
     // it only while none is set: one an earlier stage found belongs to an
     // earlier part of the op, or keeps it from running at all.
+    //
+    // status_type and access are what the MMU's FAULT_STATUS records as
+    // the trap is taken, its TYPE and its R, W and X bits
+    // (doc/system/mmu.md). A trap with no faulting address carries
+    // FAULT_NONE, which leaves the MMU's fault registers as they are.
     typedef struct packed {
         logic        valid;
         vector_t     vector;
-        fault_type_t mmu_type;   // for the MMU's fault registers; FAULT_NONE leaves them
-        access_t     access;     // the fetch, a load or a store
+        fault_type_t status_type;  // FAULT_STATUS's TYPE
+        access_t     access;       // the fetch, a load or a store
     } fault_t;
 
     // ── An op ───────────────────────────────────────────────────

@@ -85,9 +85,9 @@ module penumbra4_stage_mem1
                 y_out.wdata = lanes;
             end
             if (misaligned(y.addr[1:0], y.op.size) && !y.op.fault.valid) begin
-                y_out.op.fault.valid    = 1'b1;
-                y_out.op.fault.vector   = VEC_ALIGN;
-                y_out.op.fault.mmu_type = FAULT_ALIGN;
+                y_out.op.fault.valid       = 1'b1;
+                y_out.op.fault.vector      = VEC_ALIGN;
+                y_out.op.fault.status_type = FAULT_ALIGN;
                 if (y.op.store) begin
                     y_out.op.fault.access = ACC_WRITE;
                 end else begin

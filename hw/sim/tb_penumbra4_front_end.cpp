@@ -110,7 +110,7 @@ static int      word_of(uint32_t a)   { return (int)((a >> 2) & 3u); }
 
 struct Fault {
     bool valid;
-    int  vector, mmu_type, access;
+    int  vector, status_type, access;
 };
 
 static int vector_of(int fault_type) {
@@ -420,7 +420,7 @@ struct Bench {
                 dut->o_head_imm[k],
                 {(bool)((dut->o_head_fault_valid >> k) & 1),
                  (int)((dut->o_head_fault_vector >> (4 * k)) & 0xF),
-                 (int)((dut->o_head_fault_mmu_type >> (4 * k)) & 0xF),
+                 (int)((dut->o_head_fault_status_type >> (4 * k)) & 0xF),
                  (int)((dut->o_head_fault_access >> (3 * k)) & 0x7)}};
     }
 
@@ -433,7 +433,7 @@ struct Bench {
         if (a.pc != b.pc || a.op_class != b.op_class || a.fault.valid != b.fault.valid)
             return false;
         if (!a.fault.valid) return a.imm == b.imm;
-        return a.fault.vector == b.fault.vector && a.fault.mmu_type == b.fault.mmu_type
+        return a.fault.vector == b.fault.vector && a.fault.status_type == b.fault.status_type
             && a.fault.access == b.fault.access;
     }
 
@@ -441,7 +441,7 @@ struct Bench {
         if (op.fault.valid) {
             const int a = op.fault.access;
             printf("        %-6s the fault of a fetch at 0x%08x: vector %d, type %s, access %s\n",
-                   who, op.pc, op.fault.vector, type_name(op.fault.mmu_type),
+                   who, op.pc, op.fault.vector, type_name(op.fault.status_type),
                    a == ACC_EXEC ? "execute" : a == 2 ? "write" : a == 1 ? "read" : "none");
         } else if (op.op_class == OPC_ALU) {
             printf("        %-6s LLI #0x%04x, fetched at 0x%08x\n", who, op.imm, op.pc);
@@ -739,7 +739,7 @@ struct Bench {
         if (if1.state == VECTOR_REQUEST && busy && !wb.valid) cov.vector_read_waited++;
         if (slot.valid && !flush && room) {
             if (o2.fault.valid) {
-                const int f = o2.fault.mmu_type;
+                const int f = o2.fault.status_type;
                 cov.faults[f == FAULT_ALIGN ? 0 : f == FAULT_TLB_MISS ? 1 : f == FAULT_PROT ? 2 : 3]++;
                 if (f == FAULT_ALIGN && page_fault(slot.pc) != FAULT_NONE) cov.align_on_faulted_page++;
                 if ((f == FAULT_TLB_MISS || f == FAULT_PROT) && line_faulty(slot.pc))

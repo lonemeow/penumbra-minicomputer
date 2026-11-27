@@ -78,7 +78,7 @@ struct Ref {
 
 struct Fault {
     bool valid;
-    int  vector, mmu_type, access;
+    int  vector, status_type, access;
 };
 
 struct Op {
@@ -456,9 +456,9 @@ static void compare(Diff& d, const Op& got, const Op& want) {
     d.check("fault.valid", got.fault.valid, want.fault.valid);
     if (want.fault.valid) {
         d.check("fault.vector", got.fault.vector, want.fault.vector);
-        d.check("fault.mmu_type", got.fault.mmu_type, want.fault.mmu_type);
+        d.check("fault.status_type", got.fault.status_type, want.fault.status_type);
         // The access names the MMU's fault, so it means nothing without one.
-        if (want.fault.mmu_type != FAULT_NONE)
+        if (want.fault.status_type != FAULT_NONE)
             d.check("fault.access", got.fault.access, want.fault.access);
     }
     if (got.op_class != want.op_class) return;
@@ -542,7 +542,7 @@ struct Bench {
         o.pred_taken   = dut->o_pred_taken;
         o.pred_target  = dut->o_pred_target;
         o.fault        = {(bool)dut->o_fault_valid, dut->o_fault_vector,
-                          dut->o_fault_mmu_type, dut->o_fault_access};
+                          dut->o_fault_status_type, dut->o_fault_access};
         return o;
     }
 
@@ -557,14 +557,14 @@ struct Bench {
         uint32_t r    = rnd.next();
         f.fault       = {faulted, (int)(r & 0xF), (int)((r >> 4) & 0xF), (int)((r >> 8) & 0x7)};
 
-        dut->i_insn           = f.insn;
-        dut->i_pc             = f.pc;
-        dut->i_pred_taken     = f.pred_taken;
-        dut->i_pred_target    = f.pred_target;
-        dut->i_fault_valid    = f.fault.valid;
-        dut->i_fault_vector   = f.fault.vector;
-        dut->i_fault_mmu_type = f.fault.mmu_type;
-        dut->i_fault_access   = f.fault.access;
+        dut->i_insn              = f.insn;
+        dut->i_pc                = f.pc;
+        dut->i_pred_taken        = f.pred_taken;
+        dut->i_pred_target       = f.pred_target;
+        dut->i_fault_valid       = f.fault.valid;
+        dut->i_fault_vector      = f.fault.vector;
+        dut->i_fault_status_type = f.fault.status_type;
+        dut->i_fault_access      = f.fault.access;
         dut->eval();
 
         Op want = ref_decode(f);

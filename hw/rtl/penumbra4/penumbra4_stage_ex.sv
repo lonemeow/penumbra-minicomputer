@@ -154,9 +154,9 @@ module penumbra4_stage_ex
                     y_out.result2 = divmul_hi;
                     y_out.flags   = '{v: 1'b0, c: 1'b0, z: divmul_z, n: divmul_n};
                     if (divmul_fault_q && !y.op.fault.valid) begin
-                        y_out.op.fault.valid    = 1'b1;
-                        y_out.op.fault.vector   = VEC_ARITH;
-                        y_out.op.fault.mmu_type = FAULT_NONE;
+                        y_out.op.fault.valid       = 1'b1;
+                        y_out.op.fault.vector      = VEC_ARITH;
+                        y_out.op.fault.status_type = FAULT_NONE;
                     end
                 end
             end

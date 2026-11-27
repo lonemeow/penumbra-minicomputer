@@ -89,10 +89,10 @@ module penumbra4_stage_mem2
         needs_access = 1'b0;
         if (is_access) begin
             if (i_fault != FAULT_NONE) begin
-                y_out.op.fault.valid    = 1'b1;
-                y_out.op.fault.vector   = fault_vec_of(i_fault);
-                y_out.op.fault.mmu_type = i_fault;
-                y_out.op.fault.access   = access_of(y.op.store);
+                y_out.op.fault.valid       = 1'b1;
+                y_out.op.fault.vector      = fault_vec_of(i_fault);
+                y_out.op.fault.status_type = i_fault;
+                y_out.op.fault.access      = access_of(y.op.store);
             end else if (!y.op.store && i_hit) begin
                 y_out.result = hit_value;
             end else begin
@@ -102,9 +102,9 @@ module penumbra4_stage_mem2
         end
         if (is_sysreg) begin
             if (i_sysreg.unbuilt) begin
-                y_out.op.fault.valid    = 1'b1;
-                y_out.op.fault.vector   = VEC_ILLEGAL;
-                y_out.op.fault.mmu_type = FAULT_NONE;
+                y_out.op.fault.valid       = 1'b1;
+                y_out.op.fault.vector      = VEC_ILLEGAL;
+                y_out.op.fault.status_type = FAULT_NONE;
             end else if (y.op.op_class == OPC_RDSYS) begin
                 y_out.result = i_sysreg.rdata;
             end
@@ -141,10 +141,10 @@ module penumbra4_stage_mem2
         waiting                = pair_q.y;
         waiting.access_pending = 1'b0;
         if (i_access_fault) begin
-            waiting.op.fault.valid    = 1'b1;
-            waiting.op.fault.vector   = VEC_BUS_FAULT;
-            waiting.op.fault.mmu_type = FAULT_BUS;
-            waiting.op.fault.access   = access_of(pair_q.y.op.store);
+            waiting.op.fault.valid       = 1'b1;
+            waiting.op.fault.vector      = VEC_BUS_FAULT;
+            waiting.op.fault.status_type = FAULT_BUS;
+            waiting.op.fault.access      = access_of(pair_q.y.op.store);
         end else if (!pair_q.y.op.store) begin
             waiting.result = access_value;
         end
