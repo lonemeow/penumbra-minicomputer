@@ -498,6 +498,12 @@ exposed external bus.
   input, for `tb_penumbra4_resolve` (the control inputs swept
   exhaustively against a model that compares addresses, so a pass shows
   the direction check misses nothing an address compare would catch).
+- `penumbra4_stage_id_test.sv` — `penumbra4_stage_id` with the head's
+  and the later slots' fields it reads as ports over junk, and the
+  issued op back as raw bits beside the head's, for
+  `tb_penumbra4_stage_id` (a cycle model of ID's register against random
+  heads, ops in flight, status and register values, with coverage of
+  each reason to wait and the R14/R15 banking corners).
 - `unified_bus_mem.sv` — bus-shaped unified ROM/RAM device (region-
   compressed map, simple bus device, `+rom_hex=`).
 - `unified_mem.sv` — dual-port flat stand-in for core-level bring-up

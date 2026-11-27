@@ -412,6 +412,7 @@ MODULE_TESTS = \
     penumbra4_decode_test:tb_penumbra4_decode \
     penumbra4_fetch_queue_test:tb_penumbra4_fetch_queue \
     penumbra4_resolve_test:tb_penumbra4_resolve \
+    penumbra4_stage_id_test:tb_penumbra4_stage_id \
     video_pattern_test \
     video_tmds_encoder \
     video_serializer \
