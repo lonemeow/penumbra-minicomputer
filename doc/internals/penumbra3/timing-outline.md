@@ -279,7 +279,7 @@ cycles, never critical-path logic.**
   could coincide, yosys adds a bypass that returns the old data — flops capturing
   the write and a mux on the EBR output, i.e. logic after the Tco that the
   hit-path rule forbids. gen2's L1 tag array carries 27 LUTs and 51 flops of it;
-  `penumbra3_tlb_store` about 134 LUTs and 137 flops. yosys drops it only when the
+  `tlb_store` about 134 LUTs and 137 flops. yosys drops it only when the
   read and write *enables* exclude each other — the write gated off while a read
   launches, or the read enable gated by the write strobe — never through an
   address compare. A read suppressed only when it meets the write's address (a

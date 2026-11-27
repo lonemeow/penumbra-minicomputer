@@ -1,20 +1,23 @@
-// penumbra3_mmu -- gen3 memory management unit (I + D translation).
+// mmu_v2 -- the memory management unit behind MMU_CONFIG version 2 (I + D
+// translation).
 //
-// Wraps two penumbra3_translate paths -- an instruction copy and a data copy --
+// Wraps two mmu_v2_translate paths -- an instruction copy and a data copy --
 // over one shared install/refill write stream, so the duplicated sync-BRAM TLB
 // storage stays hardware-coherent (every WRSYS install fans to both). A single
 // dual-port tlb_pinned (common/) serves the always-resident mappings for both
 // ports. The architectural contract -- the software-managed TLB, the sysreg
-// device-0 interface, and commit-time fault registers -- is unchanged from
-// earlier generations (see doc/system/mmu.md); only the MEM1-launch /
-// MEM2-verdict pipelining is gen3.
+// device-0 interface, and commit-time fault registers -- is
+// doc/system/mmu.md's. What is this module's own is the pipelining: each
+// port's query goes in at its launch edge, and its verdict comes out of
+// registers in the resolve cycle after, holding while the port's i_hold is
+// up. The geometry is the instance's, and MMU_CONFIG reports it.
 //
 // Per-port verdict (resolve cycle): bypass > pinned > main. Bypass (MMUCR.M=0)
 // identity-maps to an uncacheable physical address with no checks. Otherwise
 // a pinned hit overrides the main-TLB verdict (pinned-hit-wins). The pinned
 // lookup runs on the live (launch-cycle) vaddr and its resolved verdict is
 // registered to the resolve cycle, keeping the fully-associative compare off
-// the MEM2 main-TLB cone; the bypass identity paddr rides the same
+// the resolve cycle's main-TLB cone; the bypass identity paddr rides the same
 // launch->resolve register.
 //
 // Pinned-hit-wins lives here, not inside tlb_verdict: the shared tlb_pinned
@@ -31,14 +34,14 @@
 // The sysreg interface is MMU_CONFIG version 2 (doc/system/mmu.md): TLB_INDEX
 // numbers a main slot way * SETS + set and selects the pinned TLB with bit 31,
 // a slot past either TLB's end selecting nothing; the three invalidation
-// registers start penumbra3_tlb_inval's sweep. While it runs o_sys_busy
+// registers start tlb_inval's sweep. While it runs o_sys_busy
 // holds fetch, so the WRSYS that started it blocks until the next
 // instruction's fetch sees the result, and the sweep has the D-copy's read
 // port to itself. Out of reset the TLB holds whatever its block RAM came up
 // with: the architecture leaves it undefined, and software invalidates it
 // before it sets M.
 
-module penumbra3_mmu
+module mmu_v2
     import penumbra_pkg::*;
 #(
     parameter int SETS           = 256,
@@ -89,7 +92,7 @@ module penumbra3_mmu
 );
 
     // Several leaf outputs are deliberately unconsumed (the D-side fault status
-    // is composed downstream in MEM2; the I-copy read-back is unused -- the
+    // is composed by the client; the I-copy read-back is unused -- the
     // D-copy serves sysreg read-back). The empty pin connections are intentional.
     /* verilator lint_off PINCONNECTEMPTY */
 
@@ -100,15 +103,15 @@ module penumbra3_mmu
     // decodes: power-of-two ways, so a main slot's way is a bit field.
     build_check #(
         .COND (SETS >= 2 && SETS <= (1 << 20) && (SETS & (SETS - 1)) == 0),
-        .MSG  ("penumbra3_mmu: SETS must be a power of two from 2 to 2^20")
+        .MSG  ("mmu_v2: SETS must be a power of two from 2 to 2^20")
     ) u_check_sets ();
     build_check #(
         .COND (WAYS >= 2 && WAYS <= 16 && (WAYS & (WAYS - 1)) == 0),
-        .MSG  ("penumbra3_mmu: WAYS must be a power of two from 2 to 16")
+        .MSG  ("mmu_v2: WAYS must be a power of two from 2 to 16")
     ) u_check_ways ();
     build_check #(
         .COND (PINNED_ENTRIES >= 1 && PINNED_ENTRIES <= 63),
-        .MSG  ("penumbra3_mmu: PINNED_ENTRIES must be 1 to 63")
+        .MSG  ("mmu_v2: PINNED_ENTRIES must be 1 to 63")
     ) u_check_pinned ();
 
     // MMU_CONFIG: version 2, this geometry, 4 KB pages, 8-bit ASIDs.
@@ -191,8 +194,8 @@ module penumbra3_mmu
         end
     end
 
-    // Held read selector: the RDSYS launches in MEM1 and the response is read in
-    // MEM2, so the selector that drives the response mux is registered here.
+    // Held read selector: an RDSYS's response is read the cycle after its
+    // request, so the selector that drives the response mux is registered here.
     always_ff @(posedge i_clk) begin
         if (i_rst)          rd_reg_q <= 4'b0;
         else if (i_sys_re)  rd_reg_q <= i_sys_reg;
@@ -205,7 +208,7 @@ module penumbra3_mmu
     logic [WAYS-1:0][31:0] sweep_wr_pte_word;
     logic [WAYS-1:0][31:0] d_rb_vpn, d_rb_pte;
 
-    penumbra3_tlb_inval #(
+    tlb_inval #(
         .SETS (SETS),
         .WAYS (WAYS)
     ) u_inval (
@@ -251,7 +254,7 @@ module penumbra3_mmu
     end
 
     // ── D-copy read steer: the sweep, or a main-TLB read-back ────
-    // Either places its set where penumbra3_translate's index derivation
+    // Either places its set where mmu_v2_translate's index derivation
     // reads it. The D-side is idle for both -- an RDSYS is not a memory
     // access, and a sweep holds fetch over a drained back end -- so neither
     // collides with a live data translation. The sweep also lifts the
@@ -324,7 +327,7 @@ module penumbra3_mmu
     logic [WAYS-1:0][19:0] d_way_frame, i_way_frame;
     logic [WAYS-1:0]       d_way_sel, i_way_sel;
 
-    penumbra3_translate #(.SETS(SETS), .WAYS(WAYS)) u_d (
+    mmu_v2_translate #(.SETS(SETS), .WAYS(WAYS)) u_d (
         .i_clk             (i_clk),
         .i_rst             (i_rst),
         .i_lookup_en       (i_d_lookup_en),
@@ -351,7 +354,7 @@ module penumbra3_mmu
         .i_wr_pte_word     (wr_pte_word)
     );
 
-    penumbra3_translate #(.SETS(SETS), .WAYS(WAYS)) u_i (
+    mmu_v2_translate #(.SETS(SETS), .WAYS(WAYS)) u_i (
         .i_clk             (i_clk),
         .i_rst             (i_rst),
         .i_lookup_en       (i_i_lookup_en),
@@ -500,32 +503,32 @@ module penumbra3_mmu
     // raised on a real (non-bypass) access.
     always_comb
         assert (!o_d_prot_fault || (!d_bypass_q && d_lookup_q))
-            else $error("penumbra3_mmu: D protection fault under bypass / no lookup");
+            else $error("mmu_v2: D protection fault under bypass / no lookup");
 
     // A sweep holds fetch over a drained back end: no install, no read-back
     // and no lookup can arrive while it runs.
     assert property (@(posedge i_clk) disable iff (i_rst)
         !(sweep_busy && (tlb_commit || i_sys_re || i_d_lookup_en || i_i_lookup_en)))
-        else $error("penumbra3_mmu: TLB access during a sweep");
+        else $error("mmu_v2: TLB access during a sweep");
 
     // A miss and a prot fault are mutually exclusive on the same port.
     always_comb
         assert (!(o_d_miss_fault && o_d_prot_fault))
-            else $error("penumbra3_mmu: D miss and prot asserted together");
+            else $error("mmu_v2: D miss and prot asserted together");
 
     // On a lookup, the frame candidates select exactly the frame the paddr
     // carries.
     always_comb
         assert ($onehot0(o_d_frame_sel) && $onehot0(o_i_frame_sel))
-            else $error("penumbra3_mmu: frame select not one-hot");
+            else $error("mmu_v2: frame select not one-hot");
     for (genvar gk = 0; gk <= WAYS; gk++) begin : g_frame_check
         always_comb begin
             assert (i_rst || !d_lookup_q || !o_d_frame_sel[gk]
                     || o_d_frame[gk] == o_d_paddr[31:12])
-                else $error("penumbra3_mmu: D frame candidate disagrees with paddr");
+                else $error("mmu_v2: D frame candidate disagrees with paddr");
             assert (i_rst || !i_lookup_q || !o_i_frame_sel[gk]
                     || o_i_frame[gk] == o_i_paddr[31:12])
-                else $error("penumbra3_mmu: I frame candidate disagrees with paddr");
+                else $error("mmu_v2: I frame candidate disagrees with paddr");
         end
     end
 

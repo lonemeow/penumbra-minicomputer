@@ -13,7 +13,7 @@
 //     pre-decode, the direction counter and the return stack's top -> the
 //     predicted redirect -> the PC register.
 //
-// Everything memory-shaped is the real gen3 RTL: penumbra3_mmu (both
+// Everything memory-shaped is the real gen3 RTL: mmu_v2 (both
 // translate copies, the pinned TLB, bypass), penumbra3_l1 per side,
 // penumbra3_mem1_stage and penumbra3_mem2_stage, penumbra3_if2_stage,
 // penumbra3_fetch_replay and penumbra3_fetch_buffer, and the predictor
@@ -133,7 +133,7 @@ module ulx3s_penumbra3_probe_l1tag_top (
     logic [TLB_WAYS:0][19:0]    i_frame, d_frame;
     logic [TLB_WAYS:0]          i_frame_sel, d_frame_sel;
 
-    penumbra3_mmu #(
+    mmu_v2 #(
         .WAYS (TLB_WAYS)
     ) u_mmu (
         .i_clk            (clk),

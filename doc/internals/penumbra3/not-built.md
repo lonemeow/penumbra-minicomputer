@@ -106,7 +106,7 @@ lets the target say when it can take the access, so whatever the
 target is doing in that cycle has to be reconciled in logic.
 
 The main-TLB install shows the cost. A `TLB_PTE` commit writes both
-copies of `penumbra3_tlb_store` while their read ports keep reading;
+copies of `tlb_store` while their read ports keep reading;
 the I-copy is serving the fetches behind the `WRSYS`. yosys cannot
 prove that the write and a read never meet on one set, so it keeps
 the RTL's read-first result with a read-during-write bypass: the
@@ -116,7 +116,7 @@ the block RAM outputs, inside the verdict cone after the EBR
 `synth_ecp5` puts it at 134 LUTs and 137 flip-flops per copy: 313
 LUTs and 203 flip-flops against 179 and 66 without it.
 
-`penumbra3_tlb_store` gates each copy's read off in the install
+`tlb_store` gates each copy's read off in the install
 cycle, and yosys drops the bypass. That is free only because no
 overlapping lookup is consumed today: the `WRSYS` commits with the
 pipe drained behind it, and the resync re-fetches its successor the

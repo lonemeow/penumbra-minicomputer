@@ -80,6 +80,14 @@ cross-referenced from another generation's directory.
   own start/busy handshake; see `doc/internals/divmul.md`).
 - `tlb_pinned.sv` — 8-entry FA pinned TLB, pinned-hit-wins. Parameterized
   for one or two translate ports (`DUAL_TRANSLATE`); every MMU uses it.
+- `mmu_v2.sv` — the MMU behind `MMU_CONFIG` version 2, at the geometry
+  its instance sets (`SETS`, `WAYS`, `PINNED_ENTRIES`), which
+  `MMU_CONFIG` reports: I and D `mmu_v2_translate.sv` copies over one
+  install stream, and a dual-port `tlb_pinned`; each copy's
+  `tlb_store.sv` (block RAM, read at the launch) and `tlb_verdict.sv`
+  (the resolve cycle's verdict cone); `tlb_inval.sv`, version 2's
+  invalidation sweep. Each port's verdict comes the cycle after its
+  launch and holds while its `i_hold` is up.
 - `build_check.sv` — elaboration-time configuration check that stops
   every build tool; use it for any build-time check, never `initial
   assert` or a generate-block `$error`, which sv2v defuses
@@ -133,11 +141,6 @@ only `common/`, the `soc/` devices and `io/` with the other generations.
   exception vector-fetch FSM.
 - `penumbra3_perfctr.sv` — the CPU device's performance and
   stall-attribution counters.
-- `penumbra3_mmu.sv` — I and D `penumbra3_translate.sv` copies over one
-  install stream, and a dual-port `tlb_pinned`; each copy's
-  `penumbra3_tlb_store.sv` (block RAM, read in MEM1) and
-  `penumbra3_tlb_verdict.sv` (the MEM2 verdict cone).
-  `penumbra3_tlb_inval.sv` — `MMU_CONFIG` version 2's invalidation sweep.
 - `penumbra3_l1.sv` — one L1: `penumbra3_l1_store.sv` (block-RAM arrays),
   `penumbra3_l1_match.sv` (the physical-tag verdict), replacement, its
   cache device, and `penumbra3_requester.sv` (its side's access to the
@@ -261,7 +264,7 @@ exposed external bus.
   commit/retire, and the program-end pulse (a retiring BREAK).
   `machine_penumbra1` (extraction from `machine_sim` /
   `ulx3s_penumbra1_top`) is still to come.
-- `machine_penumbra3.sv` — gen3 core + penumbra3_mmu + 2× penumbra3_l1 +
+- `machine_penumbra3.sv` — gen3 core + mmu_v2 + 2× penumbra3_l1 +
   penumbra3_uncore (the I/D select, penumbra3_store_buffer, the L2 over
   penumbra3_l2_store with penumbra3_stream_buffer beside it, and the bus
   master;

@@ -1,4 +1,4 @@
-// penumbra3_tlb_inval -- the gen3 MMU's invalidation sweep: the three
+// tlb_inval -- the MMU's invalidation sweep: the three
 // invalidation registers of MMU_CONFIG version 2 (doc/system/mmu.md,
 // "Invalidation Registers").
 //
@@ -10,12 +10,12 @@
 // software has not yet invalidated, are cleared by TLB_INVAL_ALL like any
 // others.
 //
-// o_busy is the state register itself. The MMU holds fetch on it, and a
-// sweep only starts from a WRSYS, which commits into a drained back end
-// whose younger work the resync throws away: so while it runs no lookup
-// launches on either copy, nothing else writes them, and the D-copy's read
-// port is free to steer.
-module penumbra3_tlb_inval
+// o_busy is the state register itself. The MMU's client holds fetch on it,
+// and a sweep only starts from a WRSYS, which the client makes with no data
+// access in flight and follows with a resync that throws away what fetch
+// did meanwhile: so while it runs no lookup launches on either copy,
+// nothing else writes them, and the D-copy's read port is free to steer.
+module tlb_inval
     import penumbra_pkg::*;
 #(
     parameter int SETS = 32,
@@ -122,9 +122,9 @@ module penumbra3_tlb_inval
     // decode one at a time.
     assert property (@(posedge i_clk) disable iff (i_rst)
         !(o_busy && (i_inval_va || i_inval_asid || i_inval_all)))
-        else $error("penumbra3_tlb_inval: an invalidation started during a sweep");
+        else $error("tlb_inval: an invalidation started during a sweep");
     always_comb
         assert ($onehot0({i_inval_va, i_inval_asid, i_inval_all}))
-            else $error("penumbra3_tlb_inval: two invalidations started together");
+            else $error("tlb_inval: two invalidations started together");
 
 endmodule

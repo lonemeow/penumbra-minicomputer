@@ -5,7 +5,7 @@
 // the virtual and physical addresses agree, and a tag is exactly the frame
 // number the MMU resolves. A lookup reads the indexed set of every way; the
 // registered tags, words and valid bits land the next cycle for
-// penumbra3_l1_match. Like penumbra3_tlb_store it holds no policy:
+// penumbra3_l1_match. Like tlb_store it holds no policy:
 // replacement, the enable, miss handling and the store path's ordering
 // belong to the cache around it.
 //

@@ -1,5 +1,5 @@
 // Unit-test wrapper for penumbra3_mem2_stage: the data side as the machine
-// composes it, less the uncore. MEM1 launches; penumbra3_translate (the TLB's
+// composes it, less the uncore. MEM1 launches; mmu_v2_translate (the TLB's
 // D-copy) and a real penumbra3_l1 resolve a cycle later into MEM2; MEM2
 // resolves the access, and the L1 carries what it had no word for to the
 // uncore. The testbench plays the uncore at the port's request and response
@@ -184,7 +184,7 @@ module penumbra3_mem2_stage_test
             tlb_wr_pte_word[w] = i_tlb_wr_pte_word;
         end
     /* verilator lint_off PINCONNECTEMPTY */
-    penumbra3_translate u_dtranslate (
+    mmu_v2_translate u_dtranslate (
         .i_clk             (i_clk),
         .i_rst             (i_rst),
         .i_lookup_en       (tr_en),

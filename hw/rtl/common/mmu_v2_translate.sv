@@ -1,6 +1,6 @@
-// penumbra3_translate -- gen3 address translation for one port (launch/resolve).
+// mmu_v2_translate -- address translation for one port (launch/resolve).
 //
-// One translation port: the gen3 MMU instantiates it twice -- an instruction
+// One translation port: the MMU instantiates it twice -- an instruction
 // (I) copy and a data (D) copy -- over a shared install/refill write stream, so
 // the two copies stay hardware-coherent. Nothing here is side-specific; the
 // access type and privilege are inputs.
@@ -11,7 +11,7 @@
 // query (vaddr, access type, mode, ASID) is registered launch->resolve to align
 // with the BRAM read latency. The pinned-TLB lookup is async and supplied at the
 // resolve cycle (pinned-hit-wins).
-module penumbra3_translate
+module mmu_v2_translate
     import penumbra_pkg::*;
 #(
     parameter int SETS = 32,
@@ -20,19 +20,19 @@ module penumbra3_translate
     input  logic                    i_clk,
     input  logic                    i_rst,
 
-    // MEM1 query (registered out of EX)
+    // The query, at the launch
     input  logic                    i_lookup_en,
     input  logic [31:0]             i_vaddr,
     input  logic [2:0]              i_access_type,
     input  logic                    i_user_mode,
     input  logic [7:0]              i_asid,
-    input  logic                    i_hold,   // freeze MEM1->MEM2 query + the TLB read (pipe stall)
+    input  logic                    i_hold,   // keep the query and the TLB read: the verdict holds
 
-    // Pinned-TLB result for this access (async, presented at MEM2)
+    // Pinned-TLB result for this access (async, presented in the resolve cycle)
     input  logic                    i_pinned_hit,
     input  logic [31:0]             i_pinned_pte_word,
 
-    // MEM2 verdict
+    // The verdict, in the resolve cycle
     output logic [31:0]             o_paddr,
     output logic                    o_cacheable,
     output logic                    o_hit,
@@ -66,7 +66,7 @@ module penumbra3_translate
     logic [SET_BITS-1:0] rd_set;
     assign rd_set = i_vaddr[12 +: SET_BITS];
 
-    // ── MEM1 -> MEM2 query registers ─────────────────────────────
+    // ── Launch -> resolve query registers ────────────────────────
     logic        lookup_en_q;
     logic [19:0] vpn_q;
     logic [2:0]  acc_type_q;
@@ -97,7 +97,7 @@ module penumbra3_translate
     logic [WAYS-1:0][31:0] rd_pte_word;
     assign o_rd_vpn_word = rd_vpn_word;   // sysreg read-back tap
     assign o_rd_pte_word = rd_pte_word;
-    penumbra3_tlb_store #(
+    tlb_store #(
         .SETS (SETS),
         .WAYS (WAYS)
     ) u_store (
@@ -118,8 +118,8 @@ module penumbra3_translate
         for (int w = 0; w < WAYS; w++)
             rd_valid[w] = rd_pte_word[w][TLB_V];
 
-    // ── MEM2 verdict cone ────────────────────────────────────────
-    penumbra3_tlb_verdict #(
+    // ── The resolve cycle's verdict cone ─────────────────────────
+    tlb_verdict #(
         .WAYS (WAYS)
     ) u_verdict (
         .i_lookup_en       (lookup_en_q),

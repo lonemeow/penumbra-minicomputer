@@ -1,6 +1,6 @@
-// Verilator testbench for penumbra3_mmu.
+// Verilator testbench for mmu_v2.
 //
-// Exercises the gen3 MMU against the architectural contract
+// Exercises the MMU against the architectural contract
 // (doc/system/mmu.md), MMU_CONFIG version 2 at the module's default geometry
 // (256 sets of 2 ways, 8 pinned slots):
 //   - no fetch hold out of reset, and MMU_CONFIG
@@ -22,7 +22,7 @@
 
 #include <cstdio>
 #include <cstdint>
-#include "Vpenumbra3_mmu.h"
+#include "Vmmu_v2.h"
 #include "verilated.h"
 
 enum { ACC_READ = 1, ACC_WRITE = 2, ACC_EXEC = 4 };
@@ -38,12 +38,12 @@ static void check(const char* n, uint32_t g, uint32_t e) {
     if (g != e) { printf("  FAIL [%s]: got 0x%X, expected 0x%X\n", n, g, e); errors++; }
 }
 
-static void tick(Vpenumbra3_mmu* d) {
+static void tick(Vmmu_v2* d) {
     d->i_clk = 0; d->eval();
     d->i_clk = 1; d->eval();
 }
 
-static void clear(Vpenumbra3_mmu* d) {
+static void clear(Vmmu_v2* d) {
     d->i_i_lookup_en = 0; d->i_i_vaddr = 0; d->i_i_user_mode = 0;
     d->i_i_hold = 0;
     d->i_d_lookup_en = 0; d->i_d_vaddr = 0; d->i_d_access_type = 0;
@@ -52,21 +52,21 @@ static void clear(Vpenumbra3_mmu* d) {
     d->i_sys_reg = 0; d->i_sys_wdata = 0; d->i_sys_we = 0; d->i_sys_re = 0;
 }
 
-static void wrsys(Vpenumbra3_mmu* d, int reg, uint32_t val) {
+static void wrsys(Vmmu_v2* d, int reg, uint32_t val) {
     d->i_sys_we = 1; d->i_sys_reg = reg; d->i_sys_wdata = val; d->eval();
     tick(d);
     d->i_sys_we = 0; d->eval();
 }
 
 // Cycles until the MMU stops holding fetch.
-static int wait_idle(Vpenumbra3_mmu* d) {
+static int wait_idle(Vmmu_v2* d) {
     int n = 0;
     while (d->o_sys_busy && n < 100000) { tick(d); n++; }
     return n;
 }
 
 // Install a main-TLB entry: index, then VPN word, then PTE (commits).
-static void install(Vpenumbra3_mmu* d, uint32_t idx, uint32_t vpn_word, uint32_t pte_word) {
+static void install(Vmmu_v2* d, uint32_t idx, uint32_t vpn_word, uint32_t pte_word) {
     wrsys(d, TIDX, idx);
     wrsys(d, TVPN, vpn_word);
     wrsys(d, TPTE, pte_word);
@@ -77,13 +77,13 @@ static uint32_t vpnw(uint32_t vpn, uint32_t asid) { return (vpn << 8) | (asid & 
 static uint32_t ptew(uint32_t ppn, uint32_t flags) { return (ppn << 12) | (flags & 0xFF); }
 
 // An invalidation register's WRSYS; returns the cycles fetch is held.
-static int inval(Vpenumbra3_mmu* d, int reg, uint32_t val) {
+static int inval(Vmmu_v2* d, int reg, uint32_t val) {
     wrsys(d, reg, val);
     return wait_idle(d);
 }
 
 // RDSYS: launch at T, response at T+1.
-static uint32_t rdsys(Vpenumbra3_mmu* d, int reg) {
+static uint32_t rdsys(Vmmu_v2* d, int reg) {
     d->i_sys_re = 1; d->i_sys_reg = reg; d->eval();
     tick(d);
     d->i_sys_re = 0; d->eval();
@@ -91,14 +91,14 @@ static uint32_t rdsys(Vpenumbra3_mmu* d, int reg) {
 }
 
 // Drive a D-side query, resolve, return after the tick (verdict valid).
-static void query_d(Vpenumbra3_mmu* d, uint32_t va, int acc, int user) {
+static void query_d(Vmmu_v2* d, uint32_t va, int acc, int user) {
     d->i_d_lookup_en = 1; d->i_d_vaddr = va; d->i_d_access_type = acc;
     d->i_d_user_mode = user; d->eval();
     tick(d);
     d->i_d_lookup_en = 0;   // verdict is from the registered query; safe to drop
 }
 
-static void query_i(Vpenumbra3_mmu* d, uint32_t va, int user) {
+static void query_i(Vmmu_v2* d, uint32_t va, int user) {
     d->i_i_lookup_en = 1; d->i_i_vaddr = va; d->i_i_user_mode = user; d->eval();
     tick(d);
     d->i_i_lookup_en = 0;
@@ -106,7 +106,7 @@ static void query_i(Vpenumbra3_mmu* d, uint32_t va, int user) {
 
 int main(int argc, char** argv) {
     Verilated::commandArgs(argc, argv);
-    Vpenumbra3_mmu* d = new Vpenumbra3_mmu;
+    Vmmu_v2* d = new Vmmu_v2;
 
     clear(d);
     d->i_rst = 1; tick(d); tick(d); d->i_rst = 0; d->eval();

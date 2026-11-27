@@ -400,7 +400,7 @@ MODULE_TESTS = \
     penumbra3_vecfetch \
     penumbra3_irq \
     penumbra3_core_test:tb_penumbra3_core \
-    penumbra3_mmu \
+    mmu_v2 \
     penumbra3_l1 \
     penumbra3_uncore \
     penumbra3_perfctr \

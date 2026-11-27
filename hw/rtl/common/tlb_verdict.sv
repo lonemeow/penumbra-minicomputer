@@ -1,22 +1,22 @@
-// penumbra3_tlb_verdict -- the MEM2 translation verdict cone.
+// tlb_verdict -- the translation verdict cone, in the resolve cycle.
 //
 // Pure combinational. Given one set's two ways (registered out of the main
 // TLB BRAM) plus the pinned-TLB result, and the access query, it produces
 // the verdict: paddr, hit, cacheability, and the protection-fault flag.
-// This is the timing-critical cone P0.3 measures -- it sits directly behind
-// the 5.8 ns BRAM Tco, so its depth is what the period budget must absorb.
+// It sits directly behind the main TLB's block-RAM output, so its depth is
+// what the clock period must absorb.
 //
 // Entry layout (sysreg TLB interface):
 //   vpn_word = {4'b0, VPN[19:0], ASID[7:0]}
 //   pte_word = {PPN[19:0], SW[7:0], flags}, flags = G U X W R C - V
 // The valid bit arrives as i_valid, each way's PTE V split out by the caller.
-module penumbra3_tlb_verdict
+module tlb_verdict
     import penumbra_pkg::*;
 #(
     parameter int WAYS = 2
 ) (
     input  logic                  i_lookup_en,
-    input  logic [19:0]           i_vpn,         // access VPN (MEM2)
+    input  logic [19:0]           i_vpn,         // the access's VPN, as queried
     input  logic [7:0]            i_asid,        // current ASID
     input  logic [2:0]            i_access_type, // ACC_READ/WRITE/EXEC (one-hot)
     input  logic                  i_user_mode,   // 1 = user
@@ -27,7 +27,7 @@ module penumbra3_tlb_verdict
     input  logic [WAYS-1:0][31:0] i_vpn_word,
     input  logic [WAYS-1:0][31:0] i_pte_word,
 
-    // Pinned-TLB result (async, resolved in MEM2; pinned-hit-wins)
+    // Pinned-TLB result (async, in the resolve cycle; pinned-hit-wins)
     input  logic                  i_pinned_hit,
     input  logic [31:0]           i_pinned_pte_word,
 
@@ -104,12 +104,12 @@ module penumbra3_tlb_verdict
     // guarantees that, so a non-one-hot value on an enabled lookup is a bug.
     always_comb
         assert (!i_lookup_en || $onehot(i_access_type))
-            else $error("penumbra3_tlb_verdict: access type not one-hot");
+            else $error("tlb_verdict: access type not one-hot");
 
     // A protection fault implies a hit -- it is only raised on a matched
     // entry that forbids the access.
     always_comb
         assert (!o_prot_fault || o_hit)
-            else $error("penumbra3_tlb_verdict: protection fault without a hit");
+            else $error("tlb_verdict: protection fault without a hit");
 
 endmodule

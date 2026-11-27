@@ -250,7 +250,7 @@ module machine_penumbra3
     logic        mmu_sys_we, mmu_sys_re;
     logic [31:0] mmu_sys_rdata;
 
-    penumbra3_mmu #(
+    mmu_v2 #(
         .SETS (TLB_SETS),
         .WAYS (TLB_WAYS)
     ) u_mmu (

@@ -121,7 +121,7 @@ The interface is `MMU_CONFIG` version 2 ([`mmu.md`](../../system/mmu.md)):
 `TLB_INDEX` numbers a main slot `way × SETS + set` and selects the pinned
 TLB with bit 31, and a slot past either TLB's end ignores the write and
 reads zero. The three invalidation registers start the MMU's sweep
-(`penumbra3_tlb_inval`), which reads a set through the D-copy's port —
+(`tlb_inval`), which reads a set through the D-copy's port —
 the read-back path an `RDSYS` already steers — and writes the ways that
 match back to both copies with `V` cleared: two cycles a set, as a write
 suppresses its copy's read. `TLB_INVAL_VA` visits one set, the other two
