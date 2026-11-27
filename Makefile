@@ -409,6 +409,7 @@ MODULE_TESTS = \
     penumbra3_direction_table \
     penumbra3_branch_predictor_test:tb_penumbra3_branch_predictor \
     penumbra3_store_buffer \
+    penumbra4_decode_test:tb_penumbra4_decode \
     penumbra4_fetch_queue_test:tb_penumbra4_fetch_queue \
     penumbra4_resolve_test:tb_penumbra4_resolve \
     video_pattern_test \

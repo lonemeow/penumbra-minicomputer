@@ -483,6 +483,11 @@ exposed external bus.
   which reports a failing program's last committed ops and its traps;
   `hw/sim/penumbra4_commit.h` reads and names the commit ports for it
   and the console shim).
+- `penumbra4_decode_test.sv` — `penumbra4_decode` with every field of
+  its op brought out as a port, for `tb_penumbra4_decode` (a model from
+  the encoding tables, checking the fields the op's class gives meaning;
+  Format R swept exhaustively, the others over every opcode and register
+  against edge and random immediates).
 - `penumbra4_fetch_queue_test.sv` — `penumbra4_fetch_queue` built one
   line deep, as the core builds it, and two lines deep, which alone
   enqueues and dequeues in one cycle, for `tb_penumbra4_fetch_queue`
