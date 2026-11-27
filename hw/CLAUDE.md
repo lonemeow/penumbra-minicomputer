@@ -493,6 +493,12 @@ exposed external bus.
   enqueues and dequeues in one cycle, for `tb_penumbra4_fetch_queue`
   (a model per queue, directed corners, and a soak that fails unless
   it reaches them).
+- `penumbra4_mem_wb_test.sv` — MEM1, MEM2 and WB wired as the core
+  wires them, EX's register from junk with the fields they read as
+  ports, for `tb_penumbra4_mem_wb` (a cycle model of the three registers
+  and WB's effects, beside an MMU, L1-D and sysreg devices played by
+  their contracts and answering the RTL's own requests; coverage of the
+  miss wait, the hold behind a trap and each fault).
 - `penumbra4_resolve_test.sv` — `penumbra4_resolve` with the slot
   fields it reads as ports and every other bit of the slot from a junk
   input, for `tb_penumbra4_resolve` (the control inputs swept
