@@ -720,6 +720,33 @@ Open:
   and more multiplier bits a step is the lever instead.  No such
   decoder is built for Penumbra; none of this is measured.
 
+## Hardware: Format M's unlisted forms decode differently in each implementation
+
+The encoding lists access sizes `00`, `01` and `10` alone, and SE as
+"ignored for stores and word loads"; an encoding it does not list goes
+to `VEC_ILLEGAL` (`doc/system/instruction-encoding.md`, "Format M" and
+"Implementation Status"). gen4's decode testbench found gen4 taking
+size `11` as an access; reading the others found:
+
+- **Size `11`:** gen1 traps it, as its microcode leaves those dispatch
+  slots to the illegal sentinel, and gen4 traps it. gen2 and gen3
+  decode it as an access: gen3's MEM1 checks no alignment for it and
+  enables no byte. The ISS takes it as a word access with no alignment
+  check.
+- **SE set on a store or a word load:** gen1 traps it. Its microcode has
+  no routine at those dispatch slots (`0x84`, `0x8C`, `0x94`, `0xB4`),
+  so they hold the illegal sentinel too. gen2, gen3, gen4 and the ISS
+  ignore SE there, as the encoding says.
+
+Found by reading, not met in a program.
+
+Open: trap size `11` in gen3's decode and the ISS
+(`sw/sim/penumbra_iss.cpp`); gen2 takes no core work. Give gen1's
+SE slots the plain access, or list those forms as unallocated in the
+encoding. Regression: an `isa/` program that runs each form and
+checks the vector it takes, once every implementation in the suite
+agrees.
+
 ## Ruled out
 
 - **Partial-line delivery for fills.**  Critical-word-first burst
