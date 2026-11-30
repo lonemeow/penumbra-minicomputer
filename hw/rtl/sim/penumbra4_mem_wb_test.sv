@@ -60,6 +60,7 @@ module penumbra4_mem_wb_test
     // ── MEM1's requests ──────────────────────────────────────────
     output logic                      o_launch,
     output logic [31:0]               o_launch_vaddr,
+    output logic                      o_launch_store,
     output logic                      o_sysreg_valid,
     output logic                      o_sysreg_write,
     output logic [3:0]                o_sysreg_dev,
@@ -117,6 +118,9 @@ module penumbra4_mem_wb_test
     output logic [3:0]                o_redirect_vector,
     output logic [31:0]               o_redirect_target,
     output logic                      o_flush,
+    output logic                      o_fault_record_valid,
+    output logic [31:0]               o_fault_record_addr,
+    output logic [31:0]               o_fault_record_status,
     output logic [1:0]                o_retire_count,
     output logic                      o_prog_end,
 
@@ -178,6 +182,7 @@ module penumbra4_mem_wb_test
     reg_write_t [1:0] reg_write;
     status_write_t status_write;
     wb_redirect_t  redirect;
+    fault_record_t fault_record;
 
     assign sysreg_rsp.rdata   = i_sysreg_rdata;
     assign sysreg_rsp.unbuilt = i_sysreg_unbuilt;
@@ -191,6 +196,7 @@ module penumbra4_mem_wb_test
         .o_hold         (mem1_hold),
         .o_launch       (o_launch),
         .o_launch_vaddr (o_launch_vaddr),
+        .o_launch_store (o_launch_store),
         .o_sysreg       (sysreg_req),
         .o_pair         (mem1_pair)
     );
@@ -228,6 +234,7 @@ module penumbra4_mem_wb_test
         .o_status_write (status_write),
         .o_redirect     (redirect),
         .o_flush        (flush),
+        .o_fault_record (fault_record),
         .o_retire_count (o_retire_count),
         .o_prog_end     (o_prog_end)
     );
@@ -276,7 +283,10 @@ module penumbra4_mem_wb_test
         o_redirect_target    = redirect.target;
     end
 
-    assign o_flush     = flush;
+    assign o_flush               = flush;
+    assign o_fault_record_valid  = fault_record.valid;
+    assign o_fault_record_addr   = fault_record.addr;
+    assign o_fault_record_status = fault_record.status;
     assign o_pair_bits = $bits(pair_t);
 
     logic unused;

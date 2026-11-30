@@ -17,7 +17,10 @@
 // - WB decides from MEM2's register and registers every effect, so each
 //   lands a cycle later: the register and status writes, the redirect and
 //   its flush, the retirement and program end. An op that faults takes its
-//   trap and changes nothing else. WB holds while the pair waits on its
+//   trap and changes nothing else, and a fault that carries an address
+//   goes to the MMU's fault registers: a fetch's at the op's PC, an
+//   access's at its address, with FAULT_STATUS composed from the fault's
+//   type and access and the mode the op ran in. WB holds while the pair waits on its
 //   access, and in the cycle it decides a flush, so the pair behind stays
 //   where the flush clears it and makes no access.
 // - A held stage keeps its pair, and a flush clears every stage.
@@ -131,6 +134,12 @@ static Redirect no_redirect()               { return {false, false, 0, 0}; }
 static Redirect to_handler(int vector)      { return {true, true, vector, 0}; }
 static Redirect to_address(uint32_t target) { return {true, false, 0, target}; }
 
+// What WB gives the MMU's fault registers.
+struct FaultRecord {
+    bool     valid;
+    uint32_t addr, status;
+};
+
 // WB's registered effects.
 struct Effects {
     bool     committed;
@@ -150,6 +159,7 @@ struct Effects {
     bool     irq_mask_en, irq_enable;
     Redirect redirect;
     bool     flush;
+    FaultRecord fault_record;
     int      retire_count;
     bool     prog_end;
 };
@@ -288,6 +298,12 @@ static Effects decide(const Slot& s, bool commits, bool supervisor, uint32_t epc
     e.irq_enable     = s.irq_enable;
     e.redirect       = commits ? redirect_of(s, epc) : no_redirect();
     e.flush          = e.redirect.valid;
+    // FAULT_STATUS: the type in bits 3:0, the access's R, W and X in 10:8,
+    // and the user mode in 11 (doc/system/mmu.md).
+    e.fault_record   = {e.trap && s.fault.status_type != FAULT_NONE,
+                        s.fault.access == ACC_EXEC ? s.pc : s.addr,
+                        (uint32_t)s.fault.status_type | ((uint32_t)s.fault.access << 8)
+                            | ((supervisor ? 0u : 1u) << 11)};
     e.retire_count   = retires ? 1 : 0;
     e.prog_end       = e.trap && s.fault.vector == VEC_BREAK;
     return e;
@@ -346,6 +362,7 @@ struct Coverage {
     long rdsys = 0, sysreg_unbuilt = 0;
     long write_ssp = 0, write_usp = 0, write_dst2 = 0;
     long eret = 0, wrsys = 0, prog_end = 0, resets = 0;
+    long record_fetch = 0, record_access = 0, trap_unrecorded = 0;
 };
 
 struct Bench {
@@ -679,6 +696,11 @@ struct Bench {
                 diff("redirect.target", dut->o_redirect_target, e.redirect.target);
         }
         diff("flush", dut->o_flush, e.flush);
+        diff("fault_record.valid", dut->o_fault_record_valid, e.fault_record.valid);
+        if (e.fault_record.valid) {
+            diff("fault_record.addr", dut->o_fault_record_addr, e.fault_record.addr);
+            diff("fault_record.status", dut->o_fault_record_status, e.fault_record.status);
+        }
         diff("retire_count", dut->o_retire_count, (uint64_t)e.retire_count);
         diff("prog_end", dut->o_prog_end, e.prog_end);
         report("WB's effects");
@@ -751,7 +773,10 @@ struct Bench {
 
         if (!rst) {
             diff("launch", dut->o_launch, launch);
-            if (launch) diff("launch vaddr", dut->o_launch_vaddr, ex.addr);
+            if (launch) {
+                diff("launch vaddr", dut->o_launch_vaddr, ex.addr);
+                diff("launch store", dut->o_launch_store, ex.store);
+            }
             diff("sysreg.valid", dut->o_sysreg_valid, ask);
             if (ask) {
                 diff("sysreg.write", dut->o_sysreg_write, ex.op_class == OPC_WRSYS);
@@ -845,6 +870,10 @@ struct Bench {
             if (m2.op_class == OPC_WRSYS && !m2.fault.valid) cov.wrsys++;
             if (m2.op_class == OPC_RDSYS && !m2.fault.valid) cov.rdsys++;
             if (next.prog_end) cov.prog_end++;
+            if (next.fault_record.valid)
+                (m2.fault.access == ACC_EXEC ? cov.record_fetch : cov.record_access)++;
+            else if (next.trap)
+                cov.trap_unrecorded++;
             if (next.write_en[0] && m2.dst.index == REG_SP)
                 (next.write_phys[0] == PHYS_SSP ? cov.write_ssp : cov.write_usp)++;
             if (next.write_en[1]) cov.write_dst2++;
@@ -904,6 +933,8 @@ struct Bench {
                " program ends %ld; resets %ld\n",
                cov.rdsys, cov.write_ssp, cov.write_usp, cov.write_dst2, cov.eret, cov.wrsys,
                cov.prog_end, cov.resets);
+        printf("  fault records: a fetch's %ld, an access's %ld; traps with none %ld\n",
+               cov.record_fetch, cov.record_access, cov.trap_unrecorded);
 
         for (int c = 0; c < OP_CLASSES; c++) {
             char what[64];
@@ -932,6 +963,9 @@ struct Bench {
         require("committed an ERET", cov.eret);
         require("committed a WRSYS", cov.wrsys);
         require("ended the program", cov.prog_end);
+        require("recorded a fetch's fault", cov.record_fetch);
+        require("recorded an access's fault", cov.record_access);
+        require("took a trap that records nothing", cov.trap_unrecorded);
     }
 };
 

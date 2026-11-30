@@ -9,7 +9,10 @@
 // launched a cycle before, which IF2 holds.
 //
 // It launches nothing while the L1-I is busy, so a relaunch that waits on an
-// access goes out the cycle the access is done, and takes its result. A
+// access goes out the cycle the access is done, and takes its result. Nor
+// does it launch while the MMU is busy: an invalidation sweep has the TLB to
+// itself, and the resync behind the WRSYS that started it fetches only once
+// the sweep is done (doc/system/mmu.md, "Invalidation Registers"). A
 // vector read is an access of the L1-I's with no lookup: requested once the
 // L1-I is idle, its word is the handler's address.
 //
@@ -30,6 +33,7 @@ module penumbra4_stage_if1
     input  logic             i_queue_room,
 
     input  logic             i_icache_busy,
+    input  logic             i_mmu_busy,
     input  logic             i_icache_done,
     input  word_t            i_icache_word,
 
@@ -95,7 +99,7 @@ module penumbra4_stage_if1
         end else if (i_relaunch.valid) begin
             pc_d          = i_relaunch.pc;
             from_access_d = i_relaunch.from_access;
-        end else if (!i_icache_busy && i_queue_room) begin
+        end else if (!i_icache_busy && !i_mmu_busy && i_queue_room) begin
             o_launch      = 1'b1;
             if2_d.valid   = 1'b1;
             pc_d          = {pc_q[31:4] + 28'd1, 4'b0};

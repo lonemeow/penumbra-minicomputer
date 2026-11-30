@@ -3,7 +3,11 @@
 // Only connects (doc/internals/penumbra4/structure.md, "The core"): every
 // decision belongs to a stage or a unit. The L1s, the MMU and the sysreg
 // devices are the machine's; the core reaches them through the fetch
-// side's ports, the data side's and MEM1's sysreg request.
+// side's ports, the data side's and MEM1's sysreg request, and gives the
+// MMU WB's record of each fault that carries an address.
+//
+// A data lookup's verdict serves the access in MEM1's register, so the
+// data side's hold is that register's: MEM2's hold into MEM1.
 //
 // A redirect's flush: EX's clears what is behind the transfer, the queue,
 // IF2 and the op issuing; WB's clears every stage.
@@ -37,10 +41,13 @@ module penumbra4_core
     input  paddr_t           i_fetch_paddr,
     input  logic             i_fetch_cacheable,
     input  fault_type_t      i_fetch_fault,
+    input  logic             i_mmu_busy,
 
     // ── The L1-D's lookups and accesses ──────────────────────────
     output logic             o_data_launch,
     output vaddr_t           o_data_vaddr,
+    output logic             o_data_store,
+    output logic             o_data_hold,
     input  logic             i_dcache_hit,
     input  word_t            i_dcache_word,
     output logic             o_dcache_req,
@@ -57,6 +64,9 @@ module penumbra4_core
     // ── The sysreg devices ───────────────────────────────────────
     output sysreg_req_t      o_sysreg,
     input  sysreg_rsp_t      i_sysreg,
+
+    // ── The MMU's fault registers ────────────────────────────────
+    output fault_record_t    o_fault_record,
 
     // ── Observability ────────────────────────────────────────────
     output pair_t            o_committed,
@@ -109,6 +119,7 @@ module penumbra4_core
         .i_relaunch         (relaunch),
         .i_queue_room       (queue_room_q),
         .i_icache_busy      (i_icache_busy),
+        .i_mmu_busy         (i_mmu_busy),
         .i_icache_done      (i_icache_done),
         .i_icache_word      (i_icache_access_word),
         .o_launch           (o_fetch_launch),
@@ -198,6 +209,7 @@ module penumbra4_core
         .o_hold         (mem1_hold),
         .o_launch       (o_data_launch),
         .o_launch_vaddr (o_data_vaddr),
+        .o_launch_store (o_data_store),
         .o_sysreg       (o_sysreg),
         .o_pair         (mem1_pair_q)
     );
@@ -235,6 +247,7 @@ module penumbra4_core
         .o_status_write (status_write_q),
         .o_redirect     (wb_redirect_q),
         .o_flush        (wb_flush_q),
+        .o_fault_record (o_fault_record),
         .o_retire_count (o_retire_count),
         .o_prog_end     (o_prog_end)
     );
@@ -258,6 +271,7 @@ module penumbra4_core
         .o_scratch (scratch_q)
     );
 
+    assign o_data_hold = mem2_hold;
     assign o_committed = wb_pair_q;
     assign o_sr        = sr_q;
     assign o_reg_write = reg_write_q;

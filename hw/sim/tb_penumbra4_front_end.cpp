@@ -9,7 +9,8 @@
 //   the next line. A redirect or a relaunch takes the cycle, launching
 //   nothing, and clears the fetch launched a cycle before. IF1 launches
 //   nothing while the L1-I is busy, so a relaunch that waits on an access
-//   goes out the cycle the access is done. A vector read is requested once
+//   goes out the cycle the access is done, nor while the MMU is busy with
+//   an invalidation sweep. A vector read is requested once
 //   the L1-I is idle, and its word is the handler's address.
 // - IF2 gives the words from a fetch's address to its line's end: those its
 //   lookup hit, or for a fetch the L1-I's last access answers, that access's
@@ -34,7 +35,8 @@
 // lookup's verdict the cycle after its launch, busy from the cycle after a
 // request until done, done two or more cycles after the request, and the
 // access's result held from its done until the next), the MMU by its (the
-// verdict on the cycle after a launch), and ID, EX and WB: ID takes from the
+// verdict on the cycle after a launch, and a busy now and then, as a sweep
+// raises it), and ID, EX and WB: ID takes from the
 // head at a rate, EX redirects only for an op ID has taken since the last
 // flush, and WB takes a trap a few cycles after ID takes a faulted op, or
 // redirects on its own. Every input outside its time carries junk. The
@@ -255,7 +257,8 @@ struct If1Out {
 };
 
 static If1Out if1_model(const If1& q, const WbRedirect& wb, const ExRedirect& ex,
-                        const Relaunch& rl, bool room, bool busy, bool done, uint32_t word) {
+                        const Relaunch& rl, bool room, bool busy, bool mmu_busy, bool done,
+                        uint32_t word) {
     If1Out o{};
     o.next = q;
     o.slot = {false, q.pc, q.from_access};
@@ -284,7 +287,7 @@ static If1Out if1_model(const If1& q, const WbRedirect& wb, const ExRedirect& ex
     } else if (rl.valid) {
         o.next.pc          = rl.pc;
         o.next.from_access = rl.from_access;
-    } else if (!busy && room) {
+    } else if (!busy && !mmu_busy && room) {
         o.launch           = true;
         o.slot.valid       = true;
         o.next.pc          = line_base(q.pc) + 16;
@@ -327,6 +330,7 @@ struct Coverage {
     long word_read_relaunch = 0, word_read_at_line_end = 0, relaunch_no_room = 0;
     long launch_at_done = 0, vector_reads = 0, vector_read_waited = 0;
     long ex_redirects = 0, wb_targets = 0, wb_vectors = 0, ex_and_wb = 0;
+    long held_for_mmu = 0;
     long redirect_during_access = 0, redirect_clears_fetch = 0, enq_in_flush = 0;
     long faults[5] = {};          // align, TLB miss, protection, bus, by IF2
     long align_on_faulted_page = 0, mmu_fault_on_bus_line = 0;
@@ -357,6 +361,7 @@ struct Bench {
     long     done_at = -1;
     long     requested_at = -1;
     Held     held{};
+    long     mmu_busy_until = -1;    // the last cycle of the MMU's busy
 
     // EX and WB.
     long first_take_since_flush = -1;     // for EX: since any flush
@@ -552,9 +557,14 @@ struct Bench {
         }
         const bool flush = wb.valid || ex.valid;
 
-        drive(rst, wb, ex, v, busy, done, 0);
+        // The MMU's busy: a sweep's, now and then, for a few cycles or many.
+        if (!rst && cycle > mmu_busy_until && rnd.below(256) == 0)
+            mmu_busy_until = cycle + rnd.below(rnd.chance(1, 4) ? 64 : 8);
+        const bool mmu_busy = !rst && cycle <= mmu_busy_until;
+
+        drive(rst, wb, ex, v, busy, mmu_busy, done, 0);
         const bool take = !rst && (dut->o_head_valid & 1) && rnd.below(take_den) == 0;
-        if (take) drive(rst, wb, ex, v, busy, done, 1);
+        if (take) drive(rst, wb, ex, v, busy, mmu_busy, done, 1);
 
         // The registers the model and the RTL hold. After a mismatch the
         // model goes on from the RTL's, so one wrong step is reported once.
@@ -578,7 +588,8 @@ struct Bench {
 
         // The model's decisions.
         const If2Out o2 = if2_model(slot, v, held, room, flush);
-        const If1Out o1 = if1_model(if1, wb, ex, o2.relaunch, room, busy, done, held.word);
+        const If1Out o1 = if1_model(if1, wb, ex, o2.relaunch, room, busy, mmu_busy, done,
+                                    held.word);
 
         if (!rst) {
             diff("launch", dut->o_launch, o1.launch);
@@ -610,6 +621,9 @@ struct Bench {
             report("the L1-I's protocol");
 
             count_coverage(o1, o2, wb, ex, flush, busy, done, v);
+            if (if1.state == FETCHING && !wb.valid && !ex.valid && !o2.relaunch.valid && !busy
+                && room && mmu_busy)
+                cov.held_for_mmu++;
 
             empty_cycles = (dut->o_head_valid & 1) ? 0 : empty_cycles + 1;
             if (empty_cycles == 400) {
@@ -642,6 +656,7 @@ struct Bench {
             launched_last = false;
             access_up = false;
             done_at = -1;
+            mmu_busy_until = -1;
             trap_pending = false;
             first_take_since_flush = first_take_since_wb = -1;
             empty_cycles = 0;
@@ -699,7 +714,7 @@ struct Bench {
     }
 
     void drive(bool rst, const WbRedirect& wb, const ExRedirect& ex, const Verdict& v,
-               bool busy, bool done, int taken) {
+               bool busy, bool mmu_busy, bool done, int taken) {
         dut->i_rst          = rst;
         dut->i_wb_valid     = wb.valid;
         dut->i_wb_to_vector = wb.valid ? wb.to_vector : rnd.chance(1, 2);
@@ -713,6 +728,7 @@ struct Bench {
         dut->i_cacheable    = v.cacheable;
         dut->i_fault        = (CData)v.fault;
         dut->i_busy         = busy;
+        dut->i_mmu_busy     = mmu_busy;
         dut->i_done         = done;
         for (int k = 0; k < LINE_WORDS; k++) dut->i_access_line[k] = held.line[k];
         dut->i_access_word  = held.word;
@@ -784,7 +800,8 @@ struct Bench {
                " a bus-faulted line %ld\n",
                cov.vector_reads, cov.vector_read_waited, cov.faults[0], cov.faults[1],
                cov.faults[2], cov.faults[3], cov.align_on_faulted_page, cov.mmu_fault_on_bus_line);
-        printf("  ops checked at the head %ld; resets %ld\n", cov.ops_checked, cov.resets);
+        printf("  launches held for the MMU %ld; ops checked at the head %ld; resets %ld\n",
+               cov.held_for_mmu, cov.ops_checked, cov.resets);
 
         require("hit", cov.hits);
         require("read a line", cov.line_reads);
@@ -794,6 +811,7 @@ struct Bench {
         require("launched a relaunch at its access's done", cov.launch_at_done);
         require("read a vector", cov.vector_reads);
         require("held a vector read for the L1-I", cov.vector_read_waited);
+        require("held a launch for the MMU", cov.held_for_mmu);
         require("took EX's redirect", cov.ex_redirects);
         require("took WB's redirect to an address", cov.wb_targets);
         require("took WB's redirect to a vector", cov.wb_vectors);

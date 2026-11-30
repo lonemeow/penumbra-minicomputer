@@ -252,6 +252,17 @@ package penumbra4_pkg;
         logic       irq_enable;
     } status_write_t;
 
+    // ── WB's effect on the MMU's fault registers ────────────────
+    // A trap that carries an address: FAULT_ADDR takes addr, and
+    // FAULT_STATUS takes status, composed from the fault's type and access
+    // and the mode the op ran in (doc/system/mmu.md, "FAULT_STATUS
+    // Layout").
+    typedef struct packed {
+        logic   valid;
+        vaddr_t addr;
+        word_t  status;
+    } fault_record_t;
+
     // ── A system register access ────────────────────────────────
     // What MEM1 asks of the machine's sysreg devices as an RDSYS or a
     // WRSYS leaves: a read, or with write, a write of wdata.

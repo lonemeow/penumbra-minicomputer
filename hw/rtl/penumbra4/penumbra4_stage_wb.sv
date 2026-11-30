@@ -13,7 +13,9 @@
 // missed load holds its pair at WB").
 //
 // A fault takes its trap: the status saves the op's PC and SR, and fetch
-// reads the vector. ERET takes ESR's image for the SR and redirects to EPC.
+// reads the vector. A fault that carries an address also goes to the MMU's
+// fault registers: a fetch's at the op's PC, a load's or a store's at the
+// access's address. ERET takes ESR's image for the SR and redirects to EPC.
 // A WRSYS resyncs: WB redirects to the instruction after it and flushes
 // what was fetched before its write landed, since every later instruction
 // must observe the write, its own fetch included (doc/system/sysregs.md).
@@ -37,6 +39,7 @@ module penumbra4_stage_wb
     output status_write_t     o_status_write,
     output wb_redirect_t      o_redirect,
     output logic              o_flush,
+    output fault_record_t     o_fault_record,
     output logic [1:0]        o_retire_count,
     output logic              o_prog_end
 );
@@ -47,6 +50,7 @@ module penumbra4_stage_wb
         status_write_t     status_write;
         wb_redirect_t      redirect;
         logic              flush;
+        fault_record_t     fault_record;
         logic [1:0]        retire_count;
         logic              prog_end;
     } effects_t;
@@ -72,10 +76,11 @@ module penumbra4_stage_wb
     // only its enable, valid bit or count takes the decision to commit.
     // That is safe because each reader takes an effect only under its
     // enable: the register file under a write's en, the status under its
-    // write enables, IF1 under the redirect's valid bit, and ID and the
-    // commit ports under the committed slot's. Building each effect
-    // inside the decision would put it on the reset of every flop here
-    // (doc/internals/penumbra4/structure.md, "The stage contract").
+    // write enables, IF1 under the redirect's valid bit, the MMU under the
+    // fault record's, and ID and the commit ports under the committed
+    // slot's. Building each effect inside the decision would put it on the
+    // reset of every flop here (doc/internals/penumbra4/structure.md, "The
+    // stage contract").
     logic commits;      // the pair leaves MEM2 for WB's effects
     logic retires;      // it commits, and takes no trap
     logic writes_dst;   // its op writes dst through the first port
@@ -97,6 +102,14 @@ module penumbra4_stage_wb
         effects_d.status_write.irq_enable = y.op.irq_enable;
         effects_d.redirect.to_vector      = y.op.fault.valid;
         effects_d.redirect.vector         = y.op.fault.vector;
+        effects_d.fault_record.status     = compose_fault_status(!i_supervisor,
+                                                                 y.op.fault.access,
+                                                                 y.op.fault.status_type);
+        if (y.op.fault.access == ACC_EXEC) begin
+            effects_d.fault_record.addr = y.op.pc;
+        end else begin
+            effects_d.fault_record.addr = y.addr;
+        end
         if (y.op.op_class == OPC_ERET) begin
             effects_d.redirect.target = vaddr_t'(i_epc);
         end else begin
@@ -118,6 +131,8 @@ module penumbra4_stage_wb
                                           && (y.op.fault.valid
                                               || y.op.op_class inside {OPC_ERET, OPC_WRSYS});
         effects_d.flush                    = effects_d.redirect.valid;
+        effects_d.fault_record.valid       = commits && y.op.fault.valid
+                                          && (y.op.fault.status_type != FAULT_NONE);
         effects_d.retire_count             = {1'b0, retires};
         effects_d.prog_end                 = commits && y.op.fault.valid
                                           && (y.op.fault.vector == VEC_BREAK);
@@ -137,6 +152,7 @@ module penumbra4_stage_wb
             effects_q.status_write.flags_en    <= 1'b0;
             effects_q.redirect.valid           <= 1'b0;
             effects_q.flush                    <= 1'b0;
+            effects_q.fault_record.valid       <= 1'b0;
             effects_q.retire_count             <= '0;
             effects_q.prog_end                 <= 1'b0;
         end
@@ -154,6 +170,7 @@ module penumbra4_stage_wb
     assign o_status_write = effects_q.status_write;
     assign o_redirect     = effects_q.redirect;
     assign o_flush        = effects_q.flush;
+    assign o_fault_record = effects_q.fault_record;
     assign o_retire_count = effects_q.retire_count;
     assign o_prog_end     = effects_q.prog_end;
 

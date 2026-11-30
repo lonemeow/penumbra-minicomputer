@@ -2,7 +2,8 @@
 // lookup.
 //
 // An access launches its translation and its L1-D lookup as its pair
-// leaves, so a held pair's verdicts stay those of its own launch. MEM1
+// leaves, with whether it stores, for the translation's permission check;
+// a held pair's verdicts stay those of its own launch. MEM1
 // gives the access its byte lanes and places a store's data in them. A
 // misaligned access faults here, ahead of its translation
 // (doc/system/architecture.md): a halfword at an odd address, a word at one
@@ -30,6 +31,7 @@ module penumbra4_stage_mem1
     // ── The access's translation and lookup ──────────────────────
     output logic        o_launch,
     output vaddr_t      o_launch_vaddr,
+    output logic        o_launch_store,
 
     // ── A system register access ─────────────────────────────────
     output sysreg_req_t o_sysreg,
@@ -99,6 +101,7 @@ module penumbra4_stage_mem1
 
     assign o_launch       = leaving && is_access;
     assign o_launch_vaddr = y.addr;
+    assign o_launch_store = y.op.store;
 
     assign o_sysreg.valid  = leaving && is_sysreg && !y.op.fault.valid;
     assign o_sysreg.write  = (y.op.op_class == OPC_WRSYS);

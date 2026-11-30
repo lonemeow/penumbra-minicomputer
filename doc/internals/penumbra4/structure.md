@@ -67,8 +67,9 @@ stack and shell as they are. The one port it adds is the native port
 to the board's own RAM ([targets](./overview.md#targets)), and it
 comes last: until then RAM is on the bus, as it is for gen3. Inside
 the machine, the timer and the CPU and machine identity devices are
-the shared ones, the MMU's pinned TLB is the shared `tlb_pinned`, and
-each cache keeps its counters in the shared `cache_perfctr`.
+the shared ones, the MMU is the shared version-2 one gen3 also builds,
+at a geometry of the machine's own, and each cache keeps its counters in
+the shared `cache_perfctr`.
 
 ```mermaid
 graph LR
@@ -95,7 +96,7 @@ graph LR
 
 | Module | Purpose | Owns |
 |---|---|---|
-| `penumbra4_mmu` | translates fetch and data addresses | the main and pinned TLBs, the invalidation sweep, the fault registers, sysreg device 0 |
+| `mmu_v2` (shared) | translates fetch and data addresses | the main and pinned TLBs, the invalidation sweep, the fault registers, sysreg device 0 |
 | `penumbra4_icache` | answers fetch lookups with a line, carries the fetch side's accesses | its arrays, replacement, enable, its side's request on the port |
 | `penumbra4_dcache` | answers data lookups with a word, takes stores that hit, carries the data side's accesses | the same, for the data side |
 | `penumbra4_uncore` | serves the L1s' accesses and the cacheable stores from the L2, on-board RAM and the external bus | the select, the store buffer, the L2, the stream buffers, the bus master, the native port's master, sysreg device 9 |
@@ -300,8 +301,9 @@ another stage's operand mux would.
 | MEM1 → IF1, queue, ID, EX | a fused branch's redirect and flush, when it resolves there | E |
 | EX → predictor | the transfer's PC, outcome and target, for training | R |
 | EX → MEM1 | the pair and the access's address | R |
-| MEM1 → MMU, L1-D | the access's launch | R |
+| MEM1 → MMU, L1-D | the access's launch, and whether it stores | R |
 | MMU, L1-D → MEM2 | the translation verdict, the hit and the word | L |
+| MEM2 → MMU, L1-D | the hold of MEM1's register, whose access a data verdict serves | E |
 | MEM2 → L1-D, uncore | a store's write, on the L1-D and the store side; an access | L, ending in the receivers' registers |
 | uncore → MEM2 | the store buffer is full | R |
 | MEM2 → WB | the pair, its results and faults, whether it waits on an access | R |
@@ -310,6 +312,7 @@ another stage's operand mux would.
 | WB → IF1, every stage | a trap's, `ERET`'s or a resync's redirect, and its flush | R |
 | a stage → every stage behind it | its hold | E |
 | WB → MMU | the fault that carries an address, for the fault registers | R |
+| MMU → IF1 | busy, while an invalidation sweep runs | R |
 | uncore → ID | a store's bus fault and its address, held until its trap | R |
 | status → ID | SR.I | R |
 | interrupt lines → ID | the requests, registered at the machine | R |
@@ -356,7 +359,6 @@ queue.
 | operands | the register file's values | forwards from both pipelines |
 | register file | flops | [XOR banks over distributed RAM](./regfile.md#design) |
 | EX, slot X | nothing: ID never fills it | simple ALU ops, shifts and moves |
-| MMU | the full sysreg interface over a small TLB | the board's geometry |
 | store buffer | one entry, held until memory has it | the buffer |
 | uncore | the select, the store buffer and the bus master | with the L2, the stream buffers and the native port |
 | perfctr | cycles and retirements | the pairing and wait counters |
@@ -375,7 +377,7 @@ layer.
    passes `isa/` conformance on the RTL runner and runs the ROM
    monitor and the bare-metal benchmarks on the board. The ISS's
    `+core=penumbra4` reports its name and geometry.
-2. **The caches and the TLB.** Their full forms, so NetBSD boots on the
+2. **The caches.** Their full forms, so NetBSD boots on the
    board at a speed worth working at.
 3. **The cones dual issue rests on.** Each is a module's full form on
    the running machine, read on the full top of both parts: the
