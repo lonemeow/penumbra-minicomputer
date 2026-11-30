@@ -415,6 +415,7 @@ MODULE_TESTS = \
     penumbra4_mem_wb_test:tb_penumbra4_mem_wb \
     penumbra4_resolve_test:tb_penumbra4_resolve \
     penumbra4_stage_id_test:tb_penumbra4_stage_id \
+    penumbra4_uncore_test:tb_penumbra4_uncore \
     video_pattern_test \
     video_tmds_encoder \
     video_serializer \

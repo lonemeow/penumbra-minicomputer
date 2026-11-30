@@ -299,6 +299,8 @@ module machine_penumbra4
         .i_uc_line      (uc_line_q)
     );
 
+    // MEM2 puts no store on the store side yet.
+    /* verilator lint_off PINCONNECTEMPTY */
     penumbra4_uncore u_uncore (
         .i_clk         (i_clk),
         .i_rst         (i_rst),
@@ -310,6 +312,9 @@ module machine_penumbra4
         .o_data_done   (uc_data_done),
         .o_fault       (uc_fault_q),
         .o_line        (uc_line_q),
+        .i_store_enq   (1'b0),
+        .i_store       ('0),
+        .o_store_full  (),
         .o_bus_addr    (o_bus_addr),
         .o_bus_wdata   (o_bus_wdata),
         .o_bus_byte_en (o_bus_byte_en),
@@ -319,6 +324,7 @@ module machine_penumbra4
         .i_bus_ack     (i_bus_ack),
         .i_bus_fault   (i_bus_fault)
     );
+    /* verilator lint_on PINCONNECTEMPTY */
 
     slot_t [1:0] committed_slots;
 

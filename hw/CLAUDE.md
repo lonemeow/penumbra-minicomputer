@@ -196,9 +196,10 @@ order `doc/internals/penumbra4/structure.md` ("Bring-up") gives.
   every fetch and vector read is an access.
 - `penumbra4_dcache.sv` — the L1-D with no arrays: every load and every
   store's write is an access.
-- `penumbra4_uncore.sv` — the select between the two sides, the data
-  side first, over `penumbra4_bus_master.sv`, which runs line reads, word
-  reads and word writes on the bus.
+- `penumbra4_uncore.sv` — the store buffer, one entry, whose write goes
+  first, then the select between the two sides, the data side first, over
+  `penumbra4_bus_master.sv`, which runs line reads, word reads and word
+  writes on the bus.
 
 ### Penumbra/2 core (`rtl/penumbra2/`, abandoned)
 The gen2 6-stage pipelined core (design in `doc/internals/penumbra2/`)
@@ -520,6 +521,12 @@ exposed external bus.
   `tb_penumbra4_stage_id` (a cycle model of ID's register against random
   heads, ops in flight, status and register values, with coverage of
   each reason to wait and the R14/R15 banking corners).
+- `penumbra4_uncore_test.sv` — `penumbra4_uncore` with the port's structs
+  as ports, for `tb_penumbra4_uncore` (a cycle model of the select, the
+  store buffer and the bus master, over requesters, a store side and a
+  bus device played by their contracts, and beside it a check that no
+  request reaches the bus before the write of a store that entered
+  before it was raised).
 - `unified_bus_mem.sv` — bus-shaped unified ROM/RAM device (region-
   compressed map, simple bus device, `+rom_hex=`).
 - `unified_mem.sv` — dual-port flat stand-in for core-level bring-up

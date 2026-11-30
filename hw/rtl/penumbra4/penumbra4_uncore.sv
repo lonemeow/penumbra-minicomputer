@@ -1,13 +1,20 @@
-// penumbra4_uncore — serves the L1s' accesses from the external bus.
+// penumbra4_uncore — serves the L1s' accesses and the cacheable stores from
+// the external bus, at the uncore end of the core-to-uncore port
+// (doc/internals/penumbra3/uncore-port.md).
 //
-// The uncore end of the core-to-uncore port
-// (doc/internals/penumbra3/uncore-port.md): a requester holds its request
-// until a one-cycle done, and done, fault and line come from registers.
-// The select starts one side's request on the bus master while it is idle,
-// the data side's first when both wait, since its access is older than any
-// instruction the fetch side is fetching. A side's done is the bus master's
-// for the side it serves; fault and line are the bus master's, which that
-// side owns in its done cycle.
+// The select starts one transaction at a time on the bus master, in this
+// order:
+//   1. the buffered store's write, so every request made after the store
+//      entered reaches the bus after it, as the port promises;
+//   2. the data side's request, older than anything the fetch side fetches;
+//   3. the fetch side's request.
+//
+// The store buffer holds one store, from its entry until its write
+// completes. Its full is the entry's valid bit: registered and exact.
+//
+// A buffered store's write that the bus faults is a deferred bus fault
+// (doc/system/architecture.md, "Deferred Bus Faults"), which the uncore
+// does not hold yet: the simulation stops on one.
 
 module penumbra4_uncore
     import penumbra_pkg::*;
@@ -30,6 +37,11 @@ module penumbra4_uncore
     output logic        o_fault,        // valid with either done
     output line_t       o_line,         // valid with a read's done
 
+    // ── The store side ───────────────────────────────────────────
+    input  logic        i_store_enq,
+    input  store_t      i_store,
+    output logic        o_store_full,
+
     // ── External bus ─────────────────────────────────────────────
     output paddr_t      o_bus_addr,
     output word_t       o_bus_wdata,
@@ -41,23 +53,94 @@ module penumbra4_uncore
     input  logic        i_bus_fault
 );
 
-    typedef enum logic {
+    typedef enum logic [1:0] {
         SIDE_FETCH,
-        SIDE_DATA
+        SIDE_DATA,
+        SIDE_STORE
     } side_e;
 
     logic        bus_idle;
     logic        bus_done_q;
+    logic        bus_fault_q;
     logic        start;
     side_e       side_q, side_d;
     uncore_req_t req;
 
+    // ── The store buffer ─────────────────────────────────────────
+    logic   store_valid_q, store_valid_d;
+    store_t store_q, store_d;
+    logic   store_done;     // the buffered store's write completed
+
+    assign store_done = bus_done_q && (side_q == SIDE_STORE);
+
+    // The entry's fields load in every cycle it is free, whether or not a
+    // store enters, and only its valid bit takes the store's entry.
+    //
+    // That is safe because a store enters only while the entry is free
+    // (asserted below):
+    //   - the cycle it enters is one in which its fields load;
+    //   - they hold from then until its write completes;
+    //   - nothing reads them while the valid bit is low.
+    //
+    // Loading them only on the entry would put the store side's enq, which
+    // forms behind MEM2's translation verdict, on the enable of every flop
+    // here (doc/internals/penumbra3/uncore-port.md, "Timing").
+    //
+    // The entry frees with its write, faulted or not.
+    always_comb begin
+        store_d = store_q;
+        if (!store_valid_q) begin
+            store_d = i_store;
+        end
+
+        store_valid_d = store_valid_q;
+        if (store_done) begin
+            store_valid_d = 1'b0;
+        end
+        if (i_store_enq) begin
+            store_valid_d = 1'b1;
+        end
+    end
+
+    always_ff @(posedge i_clk) begin
+        if (i_rst) begin
+            store_valid_q <= 1'b0;
+        end else begin
+            store_valid_q <= store_valid_d;
+        end
+    end
+
+    always_ff @(posedge i_clk) begin
+        store_q <= store_d;
+    end
+
+    assign o_store_full = store_valid_q;
+
+    // ── The select ───────────────────────────────────────────────
+    // The buffered store's write goes to the bus master as a word write.
+    function automatic uncore_req_t word_write_of(store_t store);
+        uncore_req_t write;
+        write.cacheable = 1'b0;
+        write.addr      = store.addr;
+        write.we        = 1'b1;
+        write.byte_en   = store.byte_en;
+        write.wdata     = store.wdata;
+        return write;
+    endfunction
+
+    // A buffered store starts whenever the bus master is idle. That is
+    // safe because it has not started yet: from its start until the cycle
+    // its entry frees, the bus master is never idle.
     always_comb begin
         side_d = side_q;
         req    = i_fetch_req;
         start  = 1'b0;
         if (bus_idle) begin
-            if (i_data_valid) begin
+            if (store_valid_q) begin
+                start  = 1'b1;
+                side_d = SIDE_STORE;
+                req    = word_write_of(store_q);
+            end else if (i_data_valid) begin
                 start  = 1'b1;
                 side_d = SIDE_DATA;
                 req    = i_data_req;
@@ -76,6 +159,8 @@ module penumbra4_uncore
         end
     end
 
+    // A side's done is the bus master's for the side it serves. Fault and
+    // line are the bus master's, and that side owns them in its done cycle.
     assign o_fetch_done = bus_done_q && (side_q == SIDE_FETCH);
     assign o_data_done  = bus_done_q && (side_q == SIDE_DATA);
 
@@ -86,7 +171,7 @@ module penumbra4_uncore
         .i_req         (req),
         .o_idle        (bus_idle),
         .o_done        (bus_done_q),
-        .o_fault       (o_fault),
+        .o_fault       (bus_fault_q),
         .o_line        (o_line),
         .o_bus_addr    (o_bus_addr),
         .o_bus_wdata   (o_bus_wdata),
@@ -97,6 +182,8 @@ module penumbra4_uncore
         .i_bus_ack     (i_bus_ack),
         .i_bus_fault   (i_bus_fault)
     );
+
+    assign o_fault = bus_fault_q;
 
     // ── Contract ─────────────────────────────────────────────────
     // The port's handshake (doc/internals/penumbra3/uncore-port.md,
@@ -121,5 +208,19 @@ module penumbra4_uncore
     assert property (@(posedge i_clk) disable iff (i_rst)
         !(o_fetch_done && o_data_done))
         else $error("penumbra4_uncore: both sides' dones in one cycle");
+
+    // The store side (doc/internals/penumbra3/uncore-port.md, "The store
+    // side"): full is exact, so a store enters only while the entry is
+    // free.
+    assert property (@(posedge i_clk) disable iff (i_rst)
+        i_store_enq |-> !store_valid_q)
+        else $error("penumbra4_uncore: a store entered a full store buffer");
+
+    // The bus faulting a buffered store's write is a deferred bus fault,
+    // which the uncore does not hold yet.
+    assert property (@(posedge i_clk) disable iff (i_rst)
+        !(store_done && bus_fault_q))
+        else $error("penumbra4_uncore: the bus faulted the write of a buffered store at 0x%08x, which a deferred bus fault carries",
+                    store_q.addr);
 
 endmodule

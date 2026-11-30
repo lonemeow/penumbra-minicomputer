@@ -307,6 +307,15 @@ package penumbra4_pkg;
         word_t      wdata;
     } uncore_req_t;
 
+    // A cacheable store on the store side (doc/internals/penumbra3/
+    // uncore-port.md, "The store side"): its physical byte address, its
+    // byte lanes, and its data, each byte in its lane.
+    typedef struct packed {
+        paddr_t     addr;
+        logic [3:0] byte_en;
+        word_t      wdata;
+    } store_t;
+
     /* verilator lint_off UNUSEDSIGNAL */
     function automatic logic is_line_read(uncore_req_t req);
         return req.cacheable && !req.we;
