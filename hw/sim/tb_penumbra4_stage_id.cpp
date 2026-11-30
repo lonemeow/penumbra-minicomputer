@@ -4,16 +4,16 @@
 // (doc/internals/penumbra4/structure.md): one op a cycle, from the queue's
 // head into Y, once nothing in flight writes what it reads, a register a
 // source names or the flags when it reads them. In flight is every valid
-// slot of ID's own register and of the later stages'. A system instruction
-// issues alone into an empty pipeline, and nothing issues while one is in
-// flight. A privileged op in user mode carries VEC_PRIV, unless it already
-// carries a fault. Otherwise the slot carries the head's op unchanged, the
-// values of src_a and src_b (zero for a reference the op does not use, the
-// op's PC for R15, else the register file's value of the physical register
-// it names), the committed flags, and for RDSPR the SPR's value in a,
-// except USP, which is R14's user bank and comes through src_a. A field no
-// stage has reached yet is zero. A held ID keeps its register, a flush
-// empties it, and X stays empty.
+// slot of ID's own register and of the later stages'. A system instruction,
+// or an op that does nothing but trap, issues alone into an empty pipeline,
+// and nothing issues while one is in flight. A privileged op in user mode
+// carries VEC_PRIV, unless it already carries a fault. Otherwise the slot
+// carries the head's op unchanged, the values of src_a and src_b (zero for
+// a reference the op does not use, the op's PC for R15, else the register
+// file's value of the physical register it names), the committed flags,
+// and for RDSPR the SPR's value in a, except USP, which is R14's user bank
+// and comes through src_a. A field no stage has reached yet is zero. A
+// held ID keeps its register, a flush empties it, and X stays empty.
 //
 // The model runs beside the RTL a cycle at a time and holds what ID's
 // register should hold, since the op there is in flight to ID's next
@@ -118,7 +118,8 @@ struct Issued {
 
 static bool serializes(int op_class) {
     return op_class == OPC_RDSPR || op_class == OPC_WRSPR || op_class == OPC_RDSYS
-        || op_class == OPC_WRSYS || op_class == OPC_IRQ_MASK || op_class == OPC_ERET;
+        || op_class == OPC_WRSYS || op_class == OPC_IRQ_MASK || op_class == OPC_ERET
+        || op_class == OPC_TRAP;
 }
 
 // The physical register a reference names, or NO_PHYS for R15, the PC,
@@ -321,12 +322,12 @@ struct Bench {
         int r = rnd.below(100);
         if (r < (in_flight ? 3 : 30)) {
             static const int SER[] = {OPC_RDSPR, OPC_WRSPR, OPC_RDSYS, OPC_WRSYS,
-                                      OPC_IRQ_MASK, OPC_ERET};
-            return SER[rnd.below(6)];
+                                      OPC_IRQ_MASK, OPC_ERET, OPC_TRAP};
+            return SER[rnd.below(7)];
         }
         static const int REST[] = {OPC_ALU, OPC_ALU, OPC_ALU, OPC_MEM, OPC_MEM,
-                                   OPC_BRANCH, OPC_FUNIT, OPC_TRAP};
-        return REST[rnd.below(8)];
+                                   OPC_BRANCH, OPC_FUNIT};
+        return REST[rnd.below(7)];
     }
 
     Head gen_head() {

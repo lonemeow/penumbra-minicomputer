@@ -5,8 +5,9 @@
 // in flight writes what it reads, since no result is forwarded: every value
 // comes from the register file and the committed status. A system
 // instruction issues alone into an empty pipeline, and nothing issues
-// behind it until it has committed. A privileged op in user mode issues
-// carrying VEC_PRIV.
+// behind it until it has committed; so does an op that does nothing but
+// trap, as nothing behind it would commit. A privileged op in user mode
+// issues carrying VEC_PRIV.
 //
 // The ops in flight are read from the stage registers: this stage's own,
 // and the later ones the core hands in, the pair WB commits last.
@@ -52,7 +53,7 @@ module penumbra4_stage_id
 
     function automatic logic serializes(op_class_e op_class);
         return op_class inside {OPC_RDSPR, OPC_WRSPR, OPC_RDSYS, OPC_WRSYS,
-                                OPC_IRQ_MASK, OPC_ERET};
+                                OPC_IRQ_MASK, OPC_ERET, OPC_TRAP};
     endfunction
 
     // ── The ops in flight ────────────────────────────────────────
