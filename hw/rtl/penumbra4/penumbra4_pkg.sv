@@ -147,8 +147,8 @@ package penumbra4_pkg;
         fault_t        fault;
     } op_t;
 
-    // An op that does nothing but take its fault, as decode makes for an
-    // instruction that only traps.
+    // An op that does nothing but take its fault: decode's for an
+    // instruction that only traps, and ID's for a deferred bus fault.
     function automatic op_t trap_op(fault_t fault, vaddr_t pc, prediction_t prediction);
         op_t trap;
         trap            = '0;
@@ -173,7 +173,7 @@ package penumbra4_pkg;
         word_t      result;         // what dst takes: an ALU result, a link, a loaded word, a system read
         word_t      result2;        // what dst2 takes
         flags_t     flags;
-        vaddr_t     addr;           // the access's address, from EX
+        vaddr_t     addr;           // the access's address, from EX; a deferred bus fault's, from ID
         logic [3:0] byte_en;        // the access's byte lanes, from MEM1
         word_t      wdata;          // a store's data, each byte in its lane, from MEM1
         logic       access_pending; // MEM2 handed the access to the L1-D; WB waits for its done
@@ -315,6 +315,14 @@ package penumbra4_pkg;
         logic [3:0] byte_en;
         word_t      wdata;
     } store_t;
+
+    // A deferred bus fault the uncore holds until its trap is taken: the
+    // faulted write's physical address (doc/system/architecture.md,
+    // "Deferred Bus Faults").
+    typedef struct packed {
+        logic   valid;
+        paddr_t addr;
+    } deferred_fault_t;
 
     /* verilator lint_off UNUSEDSIGNAL */
     function automatic logic is_line_read(uncore_req_t req);

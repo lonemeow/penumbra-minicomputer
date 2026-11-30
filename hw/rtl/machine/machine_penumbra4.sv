@@ -119,9 +119,12 @@ module machine_penumbra4
     logic        mmu_busy_q;
     fault_record_t fault_record_q;
 
-    logic        store_enq;
-    store_t      store;
-    logic        store_full_q;
+    logic            store_enq;
+    store_t          store;
+    logic            store_full_q;
+    logic            store_empty_q;
+    deferred_fault_t deferred_q;
+    logic            deferred_taken_q;
 
     logic        uc_fetch_valid_q;
     uncore_req_t uc_fetch_req_q;
@@ -178,6 +181,9 @@ module machine_penumbra4
         .o_store_enq             (store_enq),
         .o_store                 (store),
         .i_store_full            (store_full_q),
+        .i_store_empty           (store_empty_q),
+        .i_deferred              (deferred_q),
+        .o_deferred_taken        (deferred_taken_q),
         .o_sysreg                (sysreg_req),
         .i_sysreg                (sysreg_rsp),
         .o_fault_record          (fault_record_q),
@@ -307,27 +313,30 @@ module machine_penumbra4
     );
 
     penumbra4_uncore u_uncore (
-        .i_clk         (i_clk),
-        .i_rst         (i_rst),
-        .i_fetch_valid (uc_fetch_valid_q),
-        .i_fetch_req   (uc_fetch_req_q),
-        .o_fetch_done  (uc_fetch_done),
-        .i_data_valid  (uc_data_valid_q),
-        .i_data_req    (uc_data_req_q),
-        .o_data_done   (uc_data_done),
-        .o_fault       (uc_fault_q),
-        .o_line        (uc_line_q),
-        .i_store_enq   (store_enq),
-        .i_store       (store),
-        .o_store_full  (store_full_q),
-        .o_bus_addr    (o_bus_addr),
-        .o_bus_wdata   (o_bus_wdata),
-        .o_bus_byte_en (o_bus_byte_en),
-        .o_bus_re      (o_bus_re),
-        .o_bus_we      (o_bus_we),
-        .i_bus_rdata   (i_bus_rdata),
-        .i_bus_ack     (i_bus_ack),
-        .i_bus_fault   (i_bus_fault)
+        .i_clk            (i_clk),
+        .i_rst            (i_rst),
+        .i_fetch_valid    (uc_fetch_valid_q),
+        .i_fetch_req      (uc_fetch_req_q),
+        .o_fetch_done     (uc_fetch_done),
+        .i_data_valid     (uc_data_valid_q),
+        .i_data_req       (uc_data_req_q),
+        .o_data_done      (uc_data_done),
+        .o_fault          (uc_fault_q),
+        .o_line           (uc_line_q),
+        .i_store_enq      (store_enq),
+        .i_store          (store),
+        .o_store_full     (store_full_q),
+        .o_store_empty    (store_empty_q),
+        .o_deferred       (deferred_q),
+        .i_deferred_taken (deferred_taken_q),
+        .o_bus_addr       (o_bus_addr),
+        .o_bus_wdata      (o_bus_wdata),
+        .o_bus_byte_en    (o_bus_byte_en),
+        .o_bus_re         (o_bus_re),
+        .o_bus_we         (o_bus_we),
+        .i_bus_rdata      (i_bus_rdata),
+        .i_bus_ack        (i_bus_ack),
+        .i_bus_fault      (i_bus_fault)
     );
 
     slot_t [1:0] committed_slots;

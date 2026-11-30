@@ -7,13 +7,18 @@
 // slot of ID's own register and of the later stages'. A system instruction,
 // or an op that does nothing but trap, issues alone into an empty pipeline,
 // and nothing issues while one is in flight. A privileged op in user mode
-// carries VEC_PRIV, unless it already carries a fault. Otherwise the slot
-// carries the head's op unchanged, the values of src_a and src_b (zero for
-// a reference the op does not use, the op's PC for R15, else the register
-// file's value of the physical register it names), the committed flags,
-// and for RDSPR the SPR's value in a, except USP, which is R14's user bank
-// and comes through src_a. A field no stage has reached yet is zero. A
-// held ID keeps its register, a flush empties it, and X stays empty.
+// carries VEC_PRIV, unless it already carries a fault. While the uncore
+// holds a deferred bus fault, ID issues in the head's place, under the same
+// rule and once the store buffer is empty, the trap op that carries it:
+// the head's PC, the deferred bus fault's vector and type with a write's
+// access, and the fault's address in the slot's; it takes no head.
+// Otherwise the slot carries the head's op unchanged, the values of src_a
+// and src_b (zero for a reference the op does not use, the op's PC for
+// R15, else the register file's value of the physical register it names),
+// the committed flags, and for RDSPR the SPR's value in a, except USP,
+// which is R14's user bank and comes through src_a. A field no stage has
+// reached yet is zero. A held ID keeps its register, a flush empties it,
+// and X stays empty.
 //
 // The model runs beside the RTL a cycle at a time and holds what ID's
 // register should hold, since the op there is in flight to ID's next
@@ -24,7 +29,9 @@
 // often. The ops in flight come at densities from none to half the slots,
 // in stretches, so that both issue and every reason to wait come up. SR.S
 // changes only behind a flush, as the status changes it only with a flush
-// that empties every stage behind it. Every bit ID does not read is junk.
+// that empties every stage behind it. A deferred bus fault comes in
+// stretches, as the uncore holds one until its trap is taken, and the store
+// buffer is empty most cycles. Every bit ID does not read is junk.
 
 #include <cstdint>
 #include <cstdio>
@@ -45,8 +52,9 @@ static const int REG_SP = 14, REG_PC = 15;
 static const int PHYS_SSP = 15;
 static const int SPR_ESR = 0, SPR_EPC = 1, SPR_USP = 2, SPR_SR = 3, SPR_SCR0 = 4;
 static const int SPRS = 8;
-static const int VEC_PRIV = 4;
-static const int FAULT_NONE = 0;
+static const int VEC_BUS_FAULT = 0, VEC_PRIV = 4;
+static const int FAULT_NONE = 0, FAULT_DEFERRED_BUS = 5;
+static const int ACC_WRITE = 2;
 
 static const int SLOTS        = 8;    // the later stages': four pairs
 static const int OP_WORDS_MAX = 8;
@@ -96,6 +104,14 @@ struct Head {
     Fault    fault;
 };
 
+// The deferred bus fault the uncore holds, and whether its store buffer
+// is empty.
+struct Deferred {
+    bool     valid;
+    uint32_t addr;
+    bool     store_empty;
+};
+
 // The status and the register file in a cycle.
 struct State {
     bool     supervisor;
@@ -111,6 +127,7 @@ struct Issued {
     Fault    fault;
     uint32_t a, b;
     int      flags;
+    uint32_t addr;
     uint32_t rest[OP_WORDS_MAX];   // the op's raw bits, its fault cleared
 };
 
@@ -166,15 +183,29 @@ static uint32_t spr_value(int spr, const State& st) {
     }
 }
 
-// What blocks the head this cycle, each reason on its own.
+// What blocks the op this cycle, each reason on its own. The op is the
+// head's, or the trap op in its place.
 struct Decision {
-    bool issue;
+    bool issue, takes_head;
     bool no_head, held, serializer_in_flight, behind_an_op;
     bool src_a, src_b, flags;
+    bool store_buffer;    // the trap op waits for the store buffer to drain
 };
 
-static Decision decide(const Head& h, bool hold, const Writer* flight, int n,
-                       const State& st) {
+// The trap op for a deferred bus fault, as the decision sees it: the head's
+// presence and PC, and nothing read.
+static Head trap_head(const Head& h) {
+    Head t = h;
+    t.op_class    = OPC_TRAP;
+    t.src_a.en    = false;
+    t.src_b.en    = false;
+    t.reads_flags = false;
+    return t;
+}
+
+static Decision decide(const Head& head, const Deferred& df, bool hold, const Writer* flight,
+                       int n, const State& st) {
+    const Head h = df.valid ? trap_head(head) : head;
     Decision d{};
     d.no_head = !h.valid;
     d.held    = hold;
@@ -189,8 +220,10 @@ static Decision decide(const Head& h, bool hold, const Writer* flight, int n,
         d.flags |= h.reads_flags && w.writes_flags;
     }
     d.behind_an_op = serializes(h.op_class) && anything;
+    d.store_buffer = df.valid && !df.store_empty;
     d.issue = !d.no_head && !d.held && !d.serializer_in_flight && !d.behind_an_op
-           && !d.src_a && !d.src_b && !d.flags;
+           && !d.src_a && !d.src_b && !d.flags && !d.store_buffer;
+    d.takes_head = d.issue && !df.valid;
     return d;
 }
 
@@ -205,6 +238,18 @@ static Issued issue_of(const Head& h, const State& st) {
     if (h.op_class == OPC_RDSPR && h.spr != SPR_USP) s.a = spr_value(h.spr, st);
     s.b     = operand(h.src_b, st, h.pc);
     s.flags = (int)(st.sr & 0xFu);
+    return s;
+}
+
+// The trap op for a deferred bus fault reads no register, so its operands
+// are zero; its raw bits are the wrapper's reference trap op.
+static Issued trap_issue(const Deferred& df, const State& st) {
+    Issued s{};
+    s.valid  = true;
+    s.writer = {true, OPC_TRAP, {false, false, 0}, {false, false, 0}, false};
+    s.fault  = {true, VEC_BUS_FAULT, FAULT_DEFERRED_BUS, ACC_WRITE};
+    s.flags  = (int)(st.sr & 0xFu);
+    s.addr   = df.addr;
     return s;
 }
 
@@ -256,7 +301,7 @@ static void fill_junk(Wide& w, int bits, Rng& rnd) {
 
 struct Coverage {
     long issued = 0;
-    long waited_alone[7] = {};        // by Decision's reasons, in its order
+    long waited_alone[8] = {};        // by Decision's reasons, in its order
     long waited_on_own_y = 0;         // on the op in ID's own register alone
     long waited_on_dst2 = 0;          // where only a second destination matched
     long pc_past_ssp_writer = 0;      // R15 read in supervisor mode, SSP written in flight
@@ -267,11 +312,16 @@ struct Coverage {
     long priv_faulted = 0, priv_fault_kept = 0, priv_in_supervisor = 0;
     long rdspr[SPRS] = {};
     long held_valid = 0, flushed_held = 0, resets = 0;
+    long injected = 0;                // the trap op issued for a deferred bus fault
+    long injected_over_faulted = 0;   // in place of a head with a fault of its own
+    long injected_over_privileged = 0;// in place of a privileged head in user mode
+    long deferred_waited = 0;         // the trap op waited
 };
 
-static const char* const WAIT_NAMES[7] = {
+static const int WAIT_REASONS = 8;
+static const char* const WAIT_NAMES[WAIT_REASONS] = {
     "no head", "a hold", "a serializer in flight", "a serializing head behind an op",
-    "src_a's writer", "src_b's writer", "the flags' writer"
+    "src_a's writer", "src_b's writer", "the flags' writer", "the store buffer"
 };
 
 struct Bench {
@@ -283,9 +333,10 @@ struct Bench {
     long     cycle = 0;
     int      op_words = 0;
 
-    // A stretch's character: how full the later stages are and how often
-    // EX holds.
-    int flight_den = 4, hold_den = 8;
+    // A stretch's character: how full the later stages are, how often EX
+    // holds, and whether the uncore holds a deferred bus fault.
+    int  flight_den = 4, hold_den = 8;
+    bool deferred_stretch = false;
 
     Bench() {
         dut->eval();
@@ -357,6 +408,12 @@ struct Bench {
         return w;
     }
 
+    // A deferred bus fault the uncore holds through a stretch, now and then
+    // let go of for a cycle, as when its trap is taken and the next comes.
+    Deferred gen_deferred() {
+        return {deferred_stretch && rnd.chance(15, 16), rnd.next(), rnd.chance(3, 4)};
+    }
+
     void gen_state() {
         st.sr = (st.supervisor ? 1u << 31 : 0u) | (rnd.next() & 0x7FFFFFFFu);
         st.epc = rnd.next();
@@ -367,7 +424,8 @@ struct Bench {
 
     // ── Driving the wrapper ───────────────────────────────────────
 
-    void drive(const Head& h, const Writer* later, bool hold, bool flush, bool rst) {
+    void drive(const Head& h, const Deferred& df, const Writer* later, bool hold, bool flush,
+               bool rst) {
         fill_junk(dut->i_head_junk, (int)dut->o_head_bits, rnd);
         fill_junk(dut->i_flight_junk, (int)dut->o_flight_bits, rnd);
         dut->i_rst   = rst;
@@ -397,6 +455,9 @@ struct Bench {
         dut->i_fault_vector      = (CData)h.fault.vector;
         dut->i_fault_status_type = (CData)h.fault.status_type;
         dut->i_fault_access      = (CData)h.fault.access;
+        dut->i_deferred_valid    = df.valid;
+        dut->i_deferred_addr     = df.addr;
+        dut->i_store_empty       = df.store_empty;
 
         uint32_t valid = 0, cls = 0, dst_en = 0, dst_user = 0, dst_index = 0;
         uint32_t dst2_en = 0, dst2_user = 0, dst2_index = 0, wflags = 0;
@@ -480,7 +541,7 @@ struct Bench {
             }
             diff("y.result", dut->o_y_result, 0);
             diff("y.result2", dut->o_y_result2, 0);
-            diff("y.addr", dut->o_y_addr, 0);
+            diff("y.addr", dut->o_y_addr, y.addr);
             diff("y.byte_en", dut->o_y_byte_en, 0);
             diff("y.wdata", dut->o_y_wdata, 0);
             diff("y.access_pending", dut->o_y_access_pending, 0);
@@ -498,29 +559,31 @@ struct Bench {
         for (int f = 0; f < SLOTS; f++) flight[1 + f] = gen_writer();
         const bool hold  = hold_den > 0 && rnd.below(hold_den) == 0;
         const bool flush = rnd.chance(1, 32);
+        const Deferred df = gen_deferred();
         gen_state();
 
-        drive(h, flight + 1, hold, flush, rst);
+        drive(h, df, flight + 1, hold, flush, rst);
 
-        const Decision d = decide(h, hold, flight, SLOTS + 1, st);
-        Issued next = issue_of(h, st);
-        for (int w = 0; w < op_words; w++) next.rest[w] = dut->o_head_op_rest[w];
+        const Decision d = decide(h, df, hold, flight, SLOTS + 1, st);
+        Issued next = df.valid ? trap_issue(df, st) : issue_of(h, st);
+        for (int w = 0; w < op_words; w++)
+            next.rest[w] = df.valid ? dut->o_trap_op_rest[w] : dut->o_head_op_rest[w];
 
         bool issued = d.issue;
         if (!rst) {
             tests++;
-            if ((dut->o_taken != 0) != d.issue || dut->o_taken > 1) {
+            if ((dut->o_taken != 0) != d.takes_head || dut->o_taken > 1) {
                 // From here the model takes the RTL's decision, so that one
                 // wrong decision is reported once: kept, it would leave the
                 // two disagreeing over what ID's register holds, and every
                 // decision behind it would fail on that alone.
-                issued = dut->o_taken != 0;
+                if (!df.valid) issued = dut->o_taken != 0;
                 char what[96];
                 snprintf(what, sizeof(what), "taken %d, model %s", (int)dut->o_taken,
-                         d.issue ? "issues" : "waits");
+                         d.takes_head ? "takes the head" : "does not");
                 fail(what, h, flight, hold, flush);
             }
-            count(h, d, flight, hold, flush);
+            count(h, df, d, flight, hold, flush);
         }
 
         tick();
@@ -534,7 +597,12 @@ struct Bench {
             y = next;
             y.valid = issued;
         }
-        if (!rst) check_register(h, flight, hold, flush);
+        if (!rst) {
+            check_register(h, flight, hold, flush);
+            // A trap op's issue shows only in the register, so the model
+            // takes the RTL's there, for the same reason as above.
+            if (df.valid && !hold && !flush) y.valid = dut->o_y_valid;
+        }
 
         // SR.S changes only with a flush that empties every stage behind it.
         if ((flush || rst) && rnd.chance(1, 2)) st.supervisor = !st.supervisor;
@@ -543,12 +611,25 @@ struct Bench {
 
     // ── Coverage ──────────────────────────────────────────────────
 
-    void count(const Head& h, const Decision& d, const Writer* flight, bool hold, bool flush) {
-        const bool reasons[7] = {d.no_head, d.held, d.serializer_in_flight, d.behind_an_op,
-                                 d.src_a, d.src_b, d.flags};
+    void count(const Head& h, const Deferred& df, const Decision& d, const Writer* flight,
+               bool hold, bool flush) {
+        const bool reasons[WAIT_REASONS] = {d.no_head, d.held, d.serializer_in_flight,
+                                            d.behind_an_op, d.src_a, d.src_b, d.flags,
+                                            d.store_buffer};
         int n = 0, which = 0;
-        for (int r = 0; r < 7; r++) if (reasons[r]) { n++; which = r; }
+        for (int r = 0; r < WAIT_REASONS; r++) if (reasons[r]) { n++; which = r; }
         if (n == 1) cov.waited_alone[which]++;
+
+        if (df.valid) {
+            if (!d.issue) {
+                cov.deferred_waited++;
+                return;
+            }
+            cov.injected++;
+            if (h.fault.valid) cov.injected_over_faulted++;
+            if (h.privileged && !st.supervisor && !h.fault.valid) cov.injected_over_privileged++;
+            return;
+        }
 
         if (hold && y.valid) {
             cov.held_valid++;
@@ -617,8 +698,9 @@ struct Bench {
 
     void report_coverage() {
         printf("  issued %ld; waited on one reason alone:", cov.issued);
-        for (int r = 0; r < 7; r++) printf(" %s %ld%s", WAIT_NAMES[r], cov.waited_alone[r],
-                                           r < 6 ? "," : "\n");
+        for (int r = 0; r < WAIT_REASONS; r++)
+            printf(" %s %ld%s", WAIT_NAMES[r], cov.waited_alone[r],
+                   r < WAIT_REASONS - 1 ? "," : "\n");
         printf("  waited on ID's own Y alone %ld, on a dst2 alone %ld\n",
                cov.waited_on_own_y, cov.waited_on_dst2);
         printf("  issued past: an SSP writer reading R15 %ld, reading USP %ld; a USP writer"
@@ -629,9 +711,13 @@ struct Bench {
                " held a valid op %ld, flushed it %ld; resets %ld\n",
                cov.priv_faulted, cov.priv_fault_kept, cov.priv_in_supervisor,
                cov.held_valid, cov.flushed_held, cov.resets);
+        printf("  deferred bus faults: trap op issued %ld, in place of a head with a fault"
+               " %ld, of a privileged head in user mode %ld; waited %ld\n",
+               cov.injected, cov.injected_over_faulted, cov.injected_over_privileged,
+               cov.deferred_waited);
 
         require("issued", cov.issued);
-        for (int r = 0; r < 7; r++) {
+        for (int r = 0; r < WAIT_REASONS; r++) {
             char what[96];
             snprintf(what, sizeof(what), "waited on %s alone", WAIT_NAMES[r]);
             require(what, cov.waited_alone[r]);
@@ -653,6 +739,12 @@ struct Bench {
         }
         require("held a valid op", cov.held_valid);
         require("flushed a held op", cov.flushed_held);
+        require("issued a deferred bus fault's trap op", cov.injected);
+        require("issued it in place of a head with a fault of its own",
+                cov.injected_over_faulted);
+        require("issued it in place of a privileged head in user mode",
+                cov.injected_over_privileged);
+        require("held a deferred bus fault's trap op back", cov.deferred_waited);
     }
 };
 
@@ -667,8 +759,9 @@ int main(int argc, char** argv) {
     static const int FLIGHT_DENS[] = {0, 16, 4, 2};   // 0: nothing in flight
     static const int HOLD_DENS[]   = {0, 8, 2};       // 0: never held
     for (int stretch = 0; stretch < 512; stretch++) {
-        b.flight_den = FLIGHT_DENS[stretch % 4];
-        b.hold_den   = HOLD_DENS[(stretch / 4) % 3];
+        b.flight_den       = FLIGHT_DENS[stretch % 4];
+        b.hold_den         = HOLD_DENS[(stretch / 4) % 3];
+        b.deferred_stretch = (stretch / 12) % 4 == 3;
         for (int c = 0; c < 2048; c++) b.run_cycle(b.rnd.chance(1, 50000));
     }
     b.report_coverage();

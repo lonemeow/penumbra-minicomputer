@@ -185,7 +185,7 @@ they are to start.
 | Entry to an exception | WB decides it and saves the state; IF1 reads the vector and fetches from it | WB's redirect and its vector |
 | `ERET`, and a resync after a system write | WB redirects | WB's redirect |
 | An interrupt | ID injects an op in place of the queue's head; WB takes it as a trap | SR.I, the lines, the injected op |
-| A cacheable store's bus fault | the uncore holds it until its trap; ID injects an op that carries it; WB takes it as a deferred bus fault | fault and address |
+| A cacheable store's bus fault | the uncore holds it until its trap; ID injects an op that carries it once the store buffer is empty; WB takes it as a deferred bus fault | fault and address, the store buffer's empty |
 | A system write with a lasting effect | the device raises busy; IF1 launches nothing while it is up | busy |
 
 IF1 is the one place that steers. Its sources, in priority: WB's
@@ -235,6 +235,12 @@ It reuses the trap path whole:
 A cacheable store's bus fault rides the same op, with its address,
 ahead of any interrupt and whatever SR.I and `EI`'s delay say
 ([deferred bus faults](../../system/architecture.md#deferred-bus-faults)).
+The op waits for the store buffer to drain, so every write made
+before its trap has been answered by then. A fault among them came
+while this one was held and was not recorded, and no store enters
+behind the op, which serializes. So no write made before the trap
+faults inside its handler, and the handler reports the first fault
+before any other can be taken.
 
 ## The stage contract
 
@@ -313,7 +319,7 @@ another stage's operand mux would.
 | a stage → every stage behind it | its hold | E |
 | WB → MMU | the fault that carries an address, for the fault registers | R |
 | MMU → IF1 | busy, while an invalidation sweep runs | R |
-| uncore → ID | a store's bus fault and its address, held until its trap | R |
+| uncore → ID | a store's bus fault and its address, held until its trap; whether the store buffer is empty | R |
 | status → ID | SR.I | R |
 | interrupt lines → ID | the requests, registered at the machine | R |
 | L1s ↔ uncore | the [core-to-uncore port](../penumbra3/uncore-port.md) | R |

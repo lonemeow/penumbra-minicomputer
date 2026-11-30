@@ -16,6 +16,12 @@
 //   start through the cycle after its last ack, when its done is up.
 // - Every request raised after the cycle a store entered reaches the bus
 //   after the store's write has completed.
+// - The bus faulting the buffered store's write is a deferred bus fault:
+//   held, with the store's address, until WB takes its trap. One the bus
+//   reports while one is held is not recorded. WB takes the held one's
+//   trap only with the store buffer empty, as ID waits for it to drain,
+//   so no write faults in the cycle the hold lets go, and none made
+//   before the trap faults inside its handler.
 //
 // The model runs beside the RTL a cycle at a time, and beside it a check
 // of the ordering rule that does not trust the model's select: when a
@@ -24,12 +30,13 @@
 //
 // The bench plays every neighbour by its contract and answers what the RTL
 // asked for. The requesters raise a request at any time and drop it after
-// its done; the store side enters a store whenever full is low, to a word
-// the bus answers, as the uncore holds no deferred bus fault yet. The
-// device on the bus answers each strobe with a registered ack one or more
-// cycles later, from a memory that takes the writes, and faults the words
-// of a fault map: in each of four lines of a faulting region, one word, a
-// different one in each, so a line read faults at every word in turn.
+// its done; the store side enters a store whenever full is low; WB takes a
+// held fault some cycles after it appears, once the store buffer is empty.
+// The device on the bus answers each strobe with a registered ack one or
+// more cycles later, from a memory that takes the writes, and faults the
+// words of a fault map: in each of four lines of a faulting region, one
+// word, a different one in each, so a line read faults at every word in
+// turn.
 
 #include <cstdint>
 #include <cstdio>
@@ -110,18 +117,24 @@ static uint32_t strobe_addr(const BusMaster& bm) {
     return is_line_read(bm.req) ? line_of(bm.req.addr) + 4u * (uint32_t)bm.word : bm.req.addr;
 }
 
+struct Deferred {
+    bool     valid;
+    uint32_t addr;
+};
+
 // ── The bench ──────────────────────────────────────────────────────────────
 
 struct Coverage {
     long dones[2][3] = {};             // by side, by kind: line read, word read, word write
     long line_fault_at[4] = {};        // a line read faulted at this word
     long word_read_fault = 0, word_write_fault = 0;
-    long store_writes = 0;
+    long store_writes = 0, store_faults = 0;
     long store_ahead_of_data = 0, store_ahead_of_fetch = 0, data_ahead_of_fetch = 0;
     long entered_as_freed = 0;         // a store entered the cycle its entry freed
     long entered_while_busy = 0;       // while the bus master ran another transaction
     long entered_with_data_up = 0;     // while the data side had a request up
     long back_to_back = 0;             // a request raised the cycle after its side's done
+    long recorded = 0, dropped = 0, taken = 0;
     long latency[3] = {};              // an ack one, two, or more cycles after its strobe
     long resets = 0;
 };
@@ -142,6 +155,9 @@ struct Bench {
     // The model's registers.
     BusMaster bm{};
     Store     store{};
+    Deferred  deferred{};
+    bool      taken_before = false;      // WB took the held fault's trap last cycle
+    bool      faulted_before = false;    // the buffered store's write faulted last cycle
 
     // The ordering check: the store whose write has not completed, if any.
     bool  unwritten = false;
@@ -160,6 +176,8 @@ struct Bench {
     int fetch_den = 4, data_den = 4, store_den = 4;   // one cycle in den raises or enters
     int slow_den = 4;                                 // one access in slow_den takes long
     int fault_den = 8;                                // one address in fault_den in the faulting region
+    int take_den = 4;                                 // WB takes a held fault one cycle in take_den
+    bool stores_fault = false;                        // every store's write faults
 
     // ── The device ────────────────────────────────────────────────
 
@@ -182,10 +200,14 @@ struct Bench {
         return RAM_BASE + 16u * (uint32_t)rnd.below(RAM_LINES) + 4u * (uint32_t)rnd.below(4);
     }
 
-    // A store's address: a word the bus answers, as the uncore holds no
-    // deferred bus fault yet.
+    // A store's address: a faulting word's in a stretch where every store
+    // faults, so that faults meet one held and one being taken.
     uint32_t gen_store_addr() {
-        return RAM_BASE + 16u * (uint32_t)rnd.below(RAM_LINES) + 4u * (uint32_t)rnd.below(4);
+        if (stores_fault) {
+            const uint32_t line = (uint32_t)rnd.below(FAULT_LINES);
+            return FAULT_BASE + 16u * line + 4u * line;
+        }
+        return gen_word_addr();
     }
 
     int gen_byte_en() {
@@ -207,7 +229,7 @@ struct Bench {
 
     // ── Driving the wrapper ───────────────────────────────────────
 
-    void drive(bool rst, bool enq, const Store& entering, bool ack, bool ack_fault,
+    void drive(bool rst, bool enq, const Store& entering, bool taken, bool ack, bool ack_fault,
                uint32_t rdata) {
         dut->i_rst                = rst;
         dut->i_fetch_valid        = fetch.valid;
@@ -225,6 +247,7 @@ struct Bench {
         dut->i_store_addr         = entering.addr;
         dut->i_store_byte_en      = (CData)entering.byte_en;
         dut->i_store_wdata        = entering.wdata;
+        dut->i_deferred_taken     = taken;
         dut->i_bus_ack            = ack;
         dut->i_bus_fault          = ack ? ack_fault : rnd.chance(1, 2);
         dut->i_bus_rdata          = ack ? rdata : rnd.next();
@@ -263,6 +286,9 @@ struct Bench {
         if (fetch.valid)
             printf("        fetch side: %s at 0x%08x, raised at %ld\n", kind_of(fetch), fetch.addr,
                    fetch.raised_at);
+        if (deferred.valid) printf("        deferred bus fault held at 0x%08x\n", deferred.addr);
+        if (taken_before)   printf("        WB took the held fault's trap last cycle\n");
+        if (faulted_before) printf("        the buffered store's write faulted last cycle\n");
     }
 
     void report(const char* check) {
@@ -279,6 +305,15 @@ struct Bench {
     void check_outputs() {
         diff("store_full", dut->o_store_full, store.valid);
         report("the store buffer");
+
+        diff("deferred.valid", dut->o_deferred_valid, deferred.valid);
+        if (deferred.valid) diff("deferred.addr", dut->o_deferred_addr, deferred.addr);
+        const bool deferred_differs = len != 0;
+        report("the deferred bus fault");
+        // Once reported, the RTL's hold is the one the bench goes on with,
+        // so one wrong decision on it is reported once.
+        if (deferred_differs)
+            deferred = {(bool)dut->o_deferred_valid, (uint32_t)dut->o_deferred_addr};
 
         diff("fetch done", dut->o_fetch_done, bm.done && bm.side == FETCH);
         diff("data done", dut->o_data_done, bm.done && bm.side == DATA);
@@ -355,13 +390,17 @@ struct Bench {
         const bool full = dut->o_store_full;
         const bool enq  = !rst && !full && rnd.below(store_den) == 0;
         Store entering{true, gen_store_addr(), gen_byte_en(), rnd.next(), cycle};
+        // WB takes a held fault some cycles after it appears, once the store
+        // buffer is empty.
+        const bool taken = !rst && dut->o_deferred_valid && dut->o_store_empty
+                        && rnd.below(take_den) == 0;
 
         // The device answers the access in flight.
         const bool     ack       = !rst && dev_in_access && cycle == dev_ack_at;
         const bool     ack_fault = ack && faults(dev_addr);
         const uint32_t rdata     = ack && !dev_we ? mem_word(dev_addr) : rnd.next();
 
-        drive(rst, enq, entering, ack, ack_fault, rdata);
+        drive(rst, enq, entering, taken, ack, ack_fault, rdata);
 
         if (!rst) {
             check_outputs();
@@ -409,7 +448,13 @@ struct Bench {
         if (store_done) next_store.valid = false;
         if (enq) next_store = entering;
 
-        if (!rst) count(enq, store_done, ack);
+        const bool store_faulted = store_done && bm.fault;
+        const bool records       = store_faulted && !deferred.valid;
+        Deferred   next_deferred = deferred;
+        next_deferred.valid = (deferred.valid && !taken) || records;
+        if (records) next_deferred.addr = store.addr;
+
+        if (!rst) count(enq, taken, store_done, store_faulted, ack);
 
         // What the RTL finished, which the requesters drop.
         const bool fetch_done = !rst && dut->o_fetch_done;
@@ -443,14 +488,18 @@ struct Bench {
 
         if (rst) {
             bm = BusMaster{};
-            store.valid = false;
+            store.valid = deferred.valid = false;
             fetch.valid = data.valid = false;
             unwritten = false;
             dev_in_access = false;
+            taken_before = faulted_before = false;
             cov.resets++;
         } else {
             bm       = next;
             store    = next_store;
+            deferred = next_deferred;
+            taken_before   = taken;
+            faulted_before = store_faulted;
             if (store_done) {
                 unwritten = false;
                 last_freed_at = cycle + 1;
@@ -511,7 +560,7 @@ struct Bench {
         if (side == DATA && fetch.valid)  cov.data_ahead_of_fetch++;
     }
 
-    void count(bool enq, bool store_done, bool ack) {
+    void count(bool enq, bool taken, bool store_done, bool store_faulted, bool ack) {
         if (bm.done && bm.side != STORE) {
             cov.dones[bm.side][kind_index(bm.req)]++;
             if (bm.fault && is_line_read(bm.req))
@@ -519,12 +568,17 @@ struct Bench {
             if (bm.fault && !is_line_read(bm.req))
                 (bm.req.we ? cov.word_write_fault : cov.word_read_fault)++;
         }
-        if (store_done) cov.store_writes++;
+        if (store_done) {
+            cov.store_writes++;
+            if (store_faulted) cov.store_faults++;
+        }
         if (enq) {
             if (cycle == last_freed_at)        cov.entered_as_freed++;
             if (bm.access || bm.done)          cov.entered_while_busy++;
             if (data.valid)                    cov.entered_with_data_up++;
         }
+        if (store_faulted) (deferred.valid ? cov.dropped : cov.recorded)++;
+        if (taken) cov.taken++;
         if (ack) {
             const long latency = cycle - dev_began_at;
             cov.latency[latency <= 1 ? 0 : latency == 2 ? 1 : 2]++;
@@ -550,14 +604,16 @@ struct Bench {
                " a word write's %ld\n",
                cov.line_fault_at[0], cov.line_fault_at[1], cov.line_fault_at[2],
                cov.line_fault_at[3], cov.word_read_fault, cov.word_write_fault);
-        printf("  stores written %ld; started ahead of a data request %ld, of a fetch request"
-               " %ld; data ahead of fetch %ld\n",
-               cov.store_writes, cov.store_ahead_of_data, cov.store_ahead_of_fetch,
-               cov.data_ahead_of_fetch);
+        printf("  stores written %ld, faulted %ld; started ahead of a data request %ld, of a"
+               " fetch request %ld; data ahead of fetch %ld\n",
+               cov.store_writes, cov.store_faults, cov.store_ahead_of_data,
+               cov.store_ahead_of_fetch, cov.data_ahead_of_fetch);
         printf("  stores entered as the entry freed %ld, while the bus was busy %ld, with a data"
                " request up %ld; requests back to back %ld\n",
                cov.entered_as_freed, cov.entered_while_busy, cov.entered_with_data_up,
                cov.back_to_back);
+        printf("  deferred bus faults: recorded %ld, dropped while one was held %ld; taken %ld\n",
+               cov.recorded, cov.dropped, cov.taken);
         printf("  acks after 1 cycle %ld, 2 %ld, more %ld; resets %ld\n",
                cov.latency[0], cov.latency[1], cov.latency[2], cov.resets);
 
@@ -575,6 +631,7 @@ struct Bench {
         }
         require("faulted a word read", cov.word_read_fault);
         require("faulted a word write", cov.word_write_fault);
+        require("faulted a store's write", cov.store_faults);
         require("started a store ahead of a data request", cov.store_ahead_of_data);
         require("started a store ahead of a fetch request", cov.store_ahead_of_fetch);
         require("started a data request ahead of a fetch request", cov.data_ahead_of_fetch);
@@ -582,6 +639,9 @@ struct Bench {
         require("entered a store while the bus was busy", cov.entered_while_busy);
         require("entered a store with a data request up", cov.entered_with_data_up);
         require("raised a request right after its side's done", cov.back_to_back);
+        require("recorded a deferred bus fault", cov.recorded);
+        require("dropped a deferred bus fault while one was held", cov.dropped);
+        require("took a deferred bus fault", cov.taken);
         require("had an ack after one cycle", cov.latency[0]);
         require("had an ack after two cycles", cov.latency[1]);
         require("had an ack after more", cov.latency[2]);
@@ -606,6 +666,8 @@ int main(int argc, char** argv) {
         b.store_den = STORE_DENS[(stretch / 9) % 3];
         b.slow_den  = SLOW_DENS[(stretch / 27) % 3];
         b.fault_den = FAULT_DENS[(stretch / 81) % 2];
+        b.take_den  = 1 + (stretch % 5) * 4;
+        b.stores_fault = stretch % 7 == 0;
         for (int c = 0; c < 4096; c++) b.run_cycle(b.rnd.chance(1, 100000));
     }
     b.report_coverage();

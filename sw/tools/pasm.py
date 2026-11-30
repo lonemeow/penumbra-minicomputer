@@ -148,6 +148,7 @@ BUILTIN_CONSTANTS = {
     "FAULT_PROT":     2,    # fault_type[3:0] = protection violation
     "FAULT_ALIGN":    3,    # fault_type[3:0] = alignment
     "FAULT_BUS":      4,    # fault_type[3:0] = bus fault (no device)
+    "FAULT_DEFERRED_BUS": 5,  # fault_type[3:0] = deferred bus fault
     "FSTAT_R":    0x100,    # bit 8: faulting access was read
     "FSTAT_W":    0x200,    # bit 9: faulting access was write
     "FSTAT_X":    0x400,    # bit 10: faulting access was execute

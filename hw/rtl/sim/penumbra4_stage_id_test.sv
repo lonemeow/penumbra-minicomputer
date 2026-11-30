@@ -11,7 +11,9 @@
 // The op ID issued comes back as raw bits beside the head's, each with its
 // fault cleared, so the testbench checks that ID passed every other field
 // on without restating op_t's layout; the fault, which ID may set, comes
-// out by field.
+// out by field. Beside them is the trap op the package's trap_op builds at
+// the head's PC, which ID issues in the head's place for a deferred bus
+// fault; the decode testbench checks what trap_op builds.
 
 module penumbra4_stage_id_test
     import penumbra_pkg::*;
@@ -52,6 +54,10 @@ module penumbra4_stage_id_test
     input  logic [3:0]                        i_fault_vector,
     input  logic [3:0]                        i_fault_status_type,
     input  logic [2:0]                        i_fault_access,
+    // The deferred bus fault the uncore holds.
+    input  logic                              i_deferred_valid,
+    input  logic [31:0]                       i_deferred_addr,
+    input  logic                              i_store_empty,
 
     // The later stages' pairs: from junk, with what ID reads of each slot.
     input  logic [LATER*$bits(pair_t)-1:0]    i_flight_junk,
@@ -75,8 +81,9 @@ module penumbra4_stage_id_test
 
     output logic [1:0]                        o_taken,
 
-    // The head's op as built, its fault cleared.
+    // The head's op as built, its fault cleared, and the trap op at its PC.
     output logic [$bits(op_t)-1:0]            o_head_op_rest,
+    output logic [$bits(op_t)-1:0]            o_trap_op_rest,
 
     // ID's register.
     output logic                              o_x_valid,
@@ -136,7 +143,13 @@ module penumbra4_stage_id_test
         head_rest                  = head[0];
         head_rest.fault            = '0;
         o_head_op_rest             = head_rest;
+        o_trap_op_rest             = trap_op('0, i_pc, '0);
     end
+
+    deferred_fault_t deferred;
+
+    assign deferred.valid = i_deferred_valid;
+    assign deferred.addr  = i_deferred_addr;
 
     always_comb begin
         in_flight = i_flight_junk;
@@ -171,6 +184,8 @@ module penumbra4_stage_id_test
         .i_flush      (i_flush),
         .i_hold       (i_hold),
         .i_in_flight  (in_flight),
+        .i_deferred   (deferred),
+        .i_store_empty (i_store_empty),
         .i_sr         (sr_t'(i_sr)),
         .i_epc        (i_epc),
         .i_esr        (i_esr),

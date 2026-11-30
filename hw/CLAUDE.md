@@ -171,7 +171,9 @@ order `doc/internals/penumbra4/structure.md` ("Bring-up") gives.
 - `penumbra4_fetch_queue.sv` — ops between IF2 and ID; the entry type is
   a parameter.
 - `penumbra4_stage_id.sv` — ID: one op into Y, its hazards read from the
-  stage registers, its operands captured.
+  stage registers, its operands captured; while the uncore holds a
+  deferred bus fault, the trap op that carries it in the head's place,
+  once the store buffer is empty.
 - `penumbra4_stage_ex.sv` — EX: `penumbra4_alu.sv` and
   `penumbra4_resolve.sv` (over `cond_eval`) for slot Y, the
   misprediction redirect; MUL and DIV on the shared `divmul`, holding
@@ -187,9 +189,10 @@ order `doc/internals/penumbra4/structure.md` ("Bring-up") gives.
   slot at the L1-D's done; a sysreg device's answer, or the
   illegal-instruction trap for a device not built yet.
 - `penumbra4_stage_wb.sv` — WB: registers every effect (register writes,
-  status writes, the MMU's fault record, the redirect and flush, program
-  end) a cycle ahead of where it lands; holds while its pair's access is
-  pending or while it decides a flush; resyncs after a `WRSYS`.
+  status writes, the MMU's fault record, the redirect and flush, a
+  deferred bus fault's taking, program end) a cycle ahead of where it
+  lands; holds while its pair's access is pending or while it decides a
+  flush; resyncs after a `WRSYS`.
 - `penumbra4_regfile.sv` (4R/2W, flops), `penumbra4_status.sv` (SR, EPC,
   ESR, SCR0..3).
 - `penumbra4_perfctr.sv` — the CPU device's counters: cycles and
@@ -201,7 +204,8 @@ order `doc/internals/penumbra4/structure.md` ("Bring-up") gives.
 - `penumbra4_uncore.sv` — the store buffer, one entry, whose write goes
   first, then the select between the two sides, the data side first, over
   `penumbra4_bus_master.sv`, which runs line reads, word reads and word
-  writes on the bus.
+  writes on the bus; holds a faulted store's deferred bus fault until its
+  trap is taken.
 
 ### Penumbra/2 core (`rtl/penumbra2/`, abandoned)
 The gen2 6-stage pipelined core (design in `doc/internals/penumbra2/`)
@@ -512,7 +516,7 @@ exposed external bus.
   and WB's effects, beside an MMU, L1-D, store buffer and sysreg devices
   played by their contracts and answering the RTL's own requests;
   coverage of the miss wait, the hold behind a trap, the store side and
-  its wait for room, and each fault).
+  its wait for room, and each fault, a deferred bus fault's among them).
 - `penumbra4_resolve_test.sv` — `penumbra4_resolve` with the slot
   fields it reads as ports and every other bit of the slot from a junk
   input, for `tb_penumbra4_resolve` (the control inputs swept
@@ -523,13 +527,14 @@ exposed external bus.
   issued op back as raw bits beside the head's, for
   `tb_penumbra4_stage_id` (a cycle model of ID's register against random
   heads, ops in flight, status and register values, with coverage of
-  each reason to wait and the R14/R15 banking corners).
+  each reason to wait, the R14/R15 banking corners and a deferred bus
+  fault's trap op).
 - `penumbra4_uncore_test.sv` — `penumbra4_uncore` with the port's structs
   as ports, for `tb_penumbra4_uncore` (a cycle model of the select, the
-  store buffer and the bus master, over requesters, a store side and a
-  bus device played by their contracts, and beside it a check that no
-  request reaches the bus before the write of a store that entered
-  before it was raised).
+  store buffer, the bus master and the deferred bus fault, over
+  requesters, a store side, WB and a bus device played by their
+  contracts, and beside it a check that no request reaches the bus
+  before the write of a store that entered before it was raised).
 - `unified_bus_mem.sv` — bus-shaped unified ROM/RAM device (region-
   compressed map, simple bus device, `+rom_hex=`).
 - `unified_mem.sv` — dual-port flat stand-in for core-level bring-up

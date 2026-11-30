@@ -131,6 +131,7 @@ module penumbra4_mem_wb_test
     output logic                      o_fault_record_valid,
     output logic [31:0]               o_fault_record_addr,
     output logic [31:0]               o_fault_record_status,
+    output logic                      o_deferred_taken,
     output logic [1:0]                o_retire_count,
     output logic                      o_prog_end,
 
@@ -237,20 +238,21 @@ module penumbra4_mem_wb_test
     );
 
     penumbra4_stage_wb u_wb (
-        .i_clk          (i_clk),
-        .i_rst          (i_rst),
-        .i_pair         (mem2_pair),
-        .i_supervisor   (i_supervisor),
-        .i_epc          (i_epc),
-        .o_hold         (wb_hold),
-        .o_committed    (committed),
-        .o_reg_write    (reg_write),
-        .o_status_write (status_write),
-        .o_redirect     (redirect),
-        .o_flush        (flush),
-        .o_fault_record (fault_record),
-        .o_retire_count (o_retire_count),
-        .o_prog_end     (o_prog_end)
+        .i_clk            (i_clk),
+        .i_rst            (i_rst),
+        .i_pair           (mem2_pair),
+        .i_supervisor     (i_supervisor),
+        .i_epc            (i_epc),
+        .o_hold           (wb_hold),
+        .o_committed      (committed),
+        .o_reg_write      (reg_write),
+        .o_status_write   (status_write),
+        .o_redirect       (redirect),
+        .o_flush          (flush),
+        .o_fault_record   (fault_record),
+        .o_deferred_taken (o_deferred_taken),
+        .o_retire_count   (o_retire_count),
+        .o_prog_end       (o_prog_end)
     );
 
     assign o_ex_hold          = mem1_hold;

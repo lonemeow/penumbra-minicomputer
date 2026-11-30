@@ -9,6 +9,25 @@
 // trap, as nothing behind it would commit. A privileged op in user mode
 // issues carrying VEC_PRIV.
 //
+// While the uncore holds a deferred bus fault, ID issues a trap op that
+// carries it in the head's place, and the head stays in the queue. The
+// trap op has the head's PC, so the head runs after ERET, and the faulted
+// write's physical address in the slot's address, for the MMU's fault
+// registers. It waits for:
+//   - a head, so that it has a PC;
+//   - the empty pipeline its class asks for;
+//   - the store buffer to drain.
+// It does not wait for SR.I: a deferred bus fault is not maskable
+// (doc/system/architecture.md, "Deferred Bus Faults").
+//
+// The drain keeps the handler, which reports this fault, from taking
+// another for a store made before the trap:
+//   - once the buffer is empty, every store that entered before the trap
+//     has had its write answered;
+//   - a fault among them came while this one was held, so it was not
+//     recorded;
+//   - no store enters behind the trap op, which serializes.
+//
 // The ops in flight are read from the stage registers: this stage's own,
 // and the later ones the core hands in, the pair WB commits last.
 // Operands are captured here: a source of R15 takes the op's PC, RDSPR
@@ -33,6 +52,9 @@ module penumbra4_stage_id
     input  logic                              i_flush,
     input  logic                              i_hold,
     input  pair_t  [LATER-1:0]                i_in_flight,
+
+    input  deferred_fault_t                   i_deferred,
+    input  logic                              i_store_empty,
 
     input  sr_t                               i_sr,
     input  word_t                             i_epc,
@@ -79,6 +101,8 @@ module penumbra4_stage_id
     // ── The head ─────────────────────────────────────────────────
     op_t  op;
     logic source_hazard;
+    logic takes_head;   // the head issues
+    logic injects;      // a deferred bus fault's trap op issues in its place
     logic issue;
 
     always_comb begin
@@ -132,10 +156,38 @@ module penumbra4_stage_id
     // misprediction through the decision into the queue's count and room
     // in the same cycle, which the timing classes rule out
     // (doc/internals/penumbra4/structure.md, "Timing classes").
-    assign issue = i_head_valid[0] && !i_hold
-                && !serializer_in_flight
-                && !(serializes(op.op_class) && anything_in_flight)
-                && !source_hazard;
+    assign takes_head = i_head_valid[0] && !i_hold
+                     && !serializer_in_flight
+                     && !(serializes(op.op_class) && anything_in_flight)
+                     && !source_hazard
+                     && !i_deferred.valid;
+    assign injects    = i_deferred.valid && i_store_empty && i_head_valid[0] && !i_hold
+                     && !anything_in_flight;
+    assign issue      = takes_head || injects;
+
+    // ── A deferred bus fault's trap op ───────────────────────────
+    function automatic fault_t deferred_bus_fault();
+        fault_t fault;
+        fault.valid       = 1'b1;
+        fault.vector      = VEC_BUS_FAULT;
+        fault.status_type = FAULT_DEFERRED_BUS;
+        fault.access      = ACC_WRITE;
+        return fault;
+    endfunction
+
+    // Its prediction is that fetch went on to the word after it, which is
+    // where an op that is not a transfer goes, so EX finds no misprediction
+    // in it.
+    op_t trap;
+    op_t issued;        // the op the slot carries: the head's, or the trap op
+
+    always_comb begin
+        trap   = trap_op(deferred_bus_fault(), i_head[0].pc, '0);
+        issued = op;
+        if (i_deferred.valid) begin
+            issued = trap;
+        end
+    end
 
     // ── Operands ─────────────────────────────────────────────────
     function automatic word_t spr_value(spr_index_t spr);
@@ -171,13 +223,16 @@ module penumbra4_stage_id
     always_comb begin
         slot       = '0;
         slot.valid = 1'b1;
-        slot.op    = op;
-        slot.a     = operand(op.src_a, i_read_value[READ_PORT_Y_A], op.pc);
-        slot.b     = operand(op.src_b, i_read_value[READ_PORT_Y_B], op.pc);
-        if (op.op_class == OPC_RDSPR && op.spr != SPR_USP) begin
-            slot.a = spr_value(op.spr);
+        slot.op    = issued;
+        slot.a     = operand(issued.src_a, i_read_value[READ_PORT_Y_A], issued.pc);
+        slot.b     = operand(issued.src_b, i_read_value[READ_PORT_Y_B], issued.pc);
+        if (issued.op_class == OPC_RDSPR && issued.spr != SPR_USP) begin
+            slot.a = spr_value(issued.spr);
         end
         slot.flags = i_sr.flags;
+        if (i_deferred.valid) begin
+            slot.addr = vaddr_t'(i_deferred.addr);
+        end
     end
 
     // The slot loads whenever ID is not held, whether or not the head
@@ -209,7 +264,7 @@ module penumbra4_stage_id
 
     always_comb begin
         o_taken    = '0;
-        o_taken[0] = issue;
+        o_taken[0] = takes_head;
     end
 
     assign o_pair = pair_q;

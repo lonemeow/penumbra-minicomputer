@@ -4,7 +4,9 @@
 // decision belongs to a stage or a unit. The L1s, the MMU and the sysreg
 // devices are the machine's; the core reaches them through the fetch
 // side's ports, the data side's, the store side and MEM1's sysreg request,
-// and gives the MMU WB's record of each fault that carries an address.
+// and gives the MMU WB's record of each fault that carries an address. The
+// uncore's deferred bus fault goes to ID, which issues its trap, and WB
+// tells the uncore when the trap is taken.
 //
 // A data lookup's verdict serves the access in MEM1's register, so the
 // data side's hold is that register's: MEM2's hold into MEM1.
@@ -61,10 +63,13 @@ module penumbra4_core
     input  logic             i_data_cacheable,
     input  fault_type_t      i_data_fault,
 
-    // ── The store side ───────────────────────────────────────────
+    // ── The store side, and the deferred bus fault ───────────────
     output logic             o_store_enq,
     output store_t           o_store,
     input  logic             i_store_full,
+    input  logic             i_store_empty,
+    input  deferred_fault_t  i_deferred,
+    output logic             o_deferred_taken,
 
     // ── The sysreg devices ───────────────────────────────────────
     output sysreg_req_t      o_sysreg,
@@ -185,6 +190,8 @@ module penumbra4_core
         .i_flush         (front_flush),
         .i_hold          (ex_hold),
         .i_in_flight     ({wb_pair_q, mem2_pair_q, mem1_pair_q, ex_pair_q}),
+        .i_deferred      (i_deferred),
+        .i_store_empty   (i_store_empty),
         .i_sr            (sr_q),
         .i_epc           (epc_q),
         .i_esr           (esr_q),
@@ -244,20 +251,21 @@ module penumbra4_core
     );
 
     penumbra4_stage_wb u_wb (
-        .i_clk          (i_clk),
-        .i_rst          (i_rst),
-        .i_pair         (mem2_pair_q),
-        .i_supervisor   (sr_q.s),
-        .i_epc          (epc_q),
-        .o_hold         (wb_hold),
-        .o_committed    (wb_pair_q),
-        .o_reg_write    (reg_write_q),
-        .o_status_write (status_write_q),
-        .o_redirect     (wb_redirect_q),
-        .o_flush        (wb_flush_q),
-        .o_fault_record (o_fault_record),
-        .o_retire_count (o_retire_count),
-        .o_prog_end     (o_prog_end)
+        .i_clk            (i_clk),
+        .i_rst            (i_rst),
+        .i_pair           (mem2_pair_q),
+        .i_supervisor     (sr_q.s),
+        .i_epc            (epc_q),
+        .o_hold           (wb_hold),
+        .o_committed      (wb_pair_q),
+        .o_reg_write      (reg_write_q),
+        .o_status_write   (status_write_q),
+        .o_redirect       (wb_redirect_q),
+        .o_flush          (wb_flush_q),
+        .o_fault_record   (o_fault_record),
+        .o_deferred_taken (o_deferred_taken),
+        .o_retire_count   (o_retire_count),
+        .o_prog_end       (o_prog_end)
     );
 
     // ── Storage ──────────────────────────────────────────────────

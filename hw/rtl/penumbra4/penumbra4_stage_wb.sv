@@ -14,13 +14,19 @@
 //
 // A fault takes its trap: the status saves the op's PC and SR, and fetch
 // reads the vector. A fault that carries an address also goes to the MMU's
-// fault registers: a fetch's at the op's PC, a load's or a store's at the
-// access's address. ERET takes ESR's image for the SR and redirects to EPC.
-// A WRSYS resyncs: WB redirects to the instruction after it and flushes
-// what was fetched before its write landed, since every later instruction
-// must observe the write, its own fetch included (doc/system/sysregs.md).
-// A BREAK's trap pulses program end (doc/internals/build-system.md, "The
-// machine layer").
+// fault registers, with this address:
+//   - a fetch's fault, the op's PC;
+//   - a load's or a store's, the access's address;
+//   - a deferred bus fault, its write's physical address, and no mode,
+//     which it does not report (doc/system/mmu.md, "FAULT_STATUS Layout").
+// A deferred bus fault's trap also tells the uncore, which holds the fault
+// until then.
+//
+// ERET takes ESR's image for the SR and redirects to EPC. A WRSYS resyncs:
+// WB redirects to the instruction after it and flushes what was fetched
+// before its write landed, since every later instruction must observe the
+// write, its own fetch included (doc/system/sysregs.md). A BREAK's trap
+// pulses program end (doc/internals/build-system.md, "The machine layer").
 
 module penumbra4_stage_wb
     import penumbra_pkg::*;
@@ -40,6 +46,7 @@ module penumbra4_stage_wb
     output wb_redirect_t      o_redirect,
     output logic              o_flush,
     output fault_record_t     o_fault_record,
+    output logic              o_deferred_taken,
     output logic [1:0]        o_retire_count,
     output logic              o_prog_end
 );
@@ -51,6 +58,7 @@ module penumbra4_stage_wb
         wb_redirect_t      redirect;
         logic              flush;
         fault_record_t     fault_record;
+        logic              deferred_taken;
         logic [1:0]        retire_count;
         logic              prog_end;
     } effects_t;
@@ -84,9 +92,11 @@ module penumbra4_stage_wb
     logic commits;      // the pair leaves MEM2 for WB's effects
     logic retires;      // it commits, and takes no trap
     logic writes_dst;   // its op writes dst through the first port
+    logic deferred;     // its fault is a deferred bus fault
 
     assign commits    = y.valid && !y.access_pending && !effects_q.flush;
     assign retires    = commits && !y.op.fault.valid;
+    assign deferred   = y.op.fault.status_type == FAULT_DEFERRED_BUS;
     assign writes_dst = (y.op.op_class inside {OPC_ALU, OPC_BRANCH, OPC_MEM, OPC_RDSPR,
                                                OPC_RDSYS, OPC_FUNIT})
                      || (y.op.op_class == OPC_WRSPR && y.op.spr == SPR_USP);
@@ -102,7 +112,7 @@ module penumbra4_stage_wb
         effects_d.status_write.irq_enable = y.op.irq_enable;
         effects_d.redirect.to_vector      = y.op.fault.valid;
         effects_d.redirect.vector         = y.op.fault.vector;
-        effects_d.fault_record.status     = compose_fault_status(!i_supervisor,
+        effects_d.fault_record.status     = compose_fault_status(!i_supervisor && !deferred,
                                                                  y.op.fault.access,
                                                                  y.op.fault.status_type);
         if (y.op.fault.access == ACC_EXEC) begin
@@ -133,6 +143,7 @@ module penumbra4_stage_wb
         effects_d.flush                    = effects_d.redirect.valid;
         effects_d.fault_record.valid       = commits && y.op.fault.valid
                                           && (y.op.fault.status_type != FAULT_NONE);
+        effects_d.deferred_taken           = commits && y.op.fault.valid && deferred;
         effects_d.retire_count             = {1'b0, retires};
         effects_d.prog_end                 = commits && y.op.fault.valid
                                           && (y.op.fault.vector == VEC_BREAK);
@@ -153,6 +164,7 @@ module penumbra4_stage_wb
             effects_q.redirect.valid           <= 1'b0;
             effects_q.flush                    <= 1'b0;
             effects_q.fault_record.valid       <= 1'b0;
+            effects_q.deferred_taken           <= 1'b0;
             effects_q.retire_count             <= '0;
             effects_q.prog_end                 <= 1'b0;
         end
@@ -170,7 +182,8 @@ module penumbra4_stage_wb
     assign o_status_write = effects_q.status_write;
     assign o_redirect     = effects_q.redirect;
     assign o_flush        = effects_q.flush;
-    assign o_fault_record = effects_q.fault_record;
+    assign o_fault_record   = effects_q.fault_record;
+    assign o_deferred_taken = effects_q.deferred_taken;
     assign o_retire_count = effects_q.retire_count;
     assign o_prog_end     = effects_q.prog_end;
 

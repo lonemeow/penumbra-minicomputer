@@ -233,16 +233,20 @@ RUNNER_TBS_penumbra2      = tb_penumbra2_prog tb_penumbra2_intr
 RUNNER_PROVIDES_penumbra2 = mmu mmu-d mmu-i cache l2 wrspr machid perfctr timer irq uart bus bus-fault pinned-stalls
 
 # gen3's pipeline is not gen2's, so the stall counts gen2's perfctr tests
-# pin (pinned-stalls) are not its own.
+# pin (pinned-stalls) are not its own. deferred-bus-fault: a cacheable
+# store completes as it enters the store buffer, so the bus faulting its
+# write is taken at a later instruction (doc/system/architecture.md,
+# "Deferred Bus Faults"); gen1, gen2 and the ISS take it precisely, which
+# the architecture allows too.
 RUNNER_MOD_penumbra3      = machine_penumbra3_sim
 RUNNER_TBS_penumbra3      = tb_penumbra3_prog
-RUNNER_PROVIDES_penumbra3 = mmu mmu-d mmu-i cache l2 wrspr machid perfctr timer irq uart bus bus-fault
+RUNNER_PROVIDES_penumbra3 = mmu mmu-d mmu-i cache l2 wrspr machid perfctr timer irq uart bus bus-fault deferred-bus-fault
 
 # gen4 provides a capability once the part behind it runs in its machine;
 # a program that requires one it lacks is skipped, and the skip is listed.
 RUNNER_MOD_penumbra4      = machine_penumbra4_sim
 RUNNER_TBS_penumbra4      = tb_penumbra4_prog
-RUNNER_PROVIDES_penumbra4 = mmu mmu-d mmu-i wrspr uart bus bus-fault machid perfctr
+RUNNER_PROVIDES_penumbra4 = mmu mmu-d mmu-i wrspr uart bus bus-fault deferred-bus-fault machid perfctr
 
 # Runner config keys on the base generation, so a variant inherits the
 # DUT wrapper, testbenches, and capability set unchanged. A variant whose

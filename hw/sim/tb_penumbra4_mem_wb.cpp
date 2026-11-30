@@ -22,9 +22,11 @@
 //   trap and changes nothing else, and a fault that carries an address
 //   goes to the MMU's fault registers: a fetch's at the op's PC, an
 //   access's at its address, with FAULT_STATUS composed from the fault's
-//   type and access and the mode the op ran in. WB holds while the pair
-//   waits on its access, and in the cycle it decides a flush, so the pair
-//   behind stays where the flush clears it and makes no access.
+//   type and access and the mode the op ran in, except a deferred bus
+//   fault's, which reports no mode; its trap also tells the uncore it was
+//   taken. WB holds while the pair waits on its access, and in the cycle
+//   it decides a flush, so the pair behind stays where the flush clears it
+//   and makes no access.
 // - A held stage keeps its pair, and a flush clears every stage.
 //
 // The model runs beside the RTL a cycle at a time: EX's register, which
@@ -46,7 +48,8 @@
 // before it goes, and after a flush, where WB redirected (anywhere, after a
 // trap, whose handler only fetch knows). Ops are shaped as decode, ID and
 // EX make them: destinations only on the classes that write them, and
-// faults only where a stage before MEM1 raises one.
+// faults only where a stage before MEM1 raises one, the trap op ID issues
+// for a deferred bus fault among them.
 
 #include <cstdint>
 #include <cstdio>
@@ -72,7 +75,7 @@ static const int VEC_BUS_FAULT = 0, VEC_TLB_MISS = 2, VEC_TLB_PROT = 3, VEC_PRIV
                  VEC_SYSCALL = 5, VEC_BREAK = 6, VEC_ILLEGAL = 7, VEC_ALIGN = 8,
                  VEC_ARITH = 10;
 static const int FAULT_NONE = 0, FAULT_TLB_MISS = 1, FAULT_PROT = 2, FAULT_ALIGN = 3,
-                 FAULT_BUS = 4;
+                 FAULT_BUS = 4, FAULT_DEFERRED_BUS = 5;
 static const int ACC_READ = 1, ACC_WRITE = 2, ACC_EXEC = 4;
 
 static long errors = 0, tests = 0;
@@ -163,6 +166,7 @@ struct Effects {
     Redirect redirect;
     bool     flush;
     FaultRecord fault_record;
+    bool     deferred_taken;
     int      retire_count;
     bool     prog_end;
 };
@@ -302,11 +306,15 @@ static Effects decide(const Slot& s, bool commits, bool supervisor, uint32_t epc
     e.redirect       = commits ? redirect_of(s, epc) : no_redirect();
     e.flush          = e.redirect.valid;
     // FAULT_STATUS: the type in bits 3:0, the access's R, W and X in 10:8,
-    // and the user mode in 11 (doc/system/mmu.md).
+    // and the user mode in 11, which a deferred bus fault leaves clear
+    // (doc/system/mmu.md).
+    const bool deferred = s.fault.status_type == FAULT_DEFERRED_BUS;
+    const bool user     = !supervisor && !deferred;
     e.fault_record   = {e.trap && s.fault.status_type != FAULT_NONE,
                         s.fault.access == ACC_EXEC ? s.pc : s.addr,
                         (uint32_t)s.fault.status_type | ((uint32_t)s.fault.access << 8)
-                            | ((supervisor ? 0u : 1u) << 11)};
+                            | ((user ? 1u : 0u) << 11)};
+    e.deferred_taken = e.trap && deferred;
     e.retire_count   = retires ? 1 : 0;
     e.prog_end       = e.trap && s.fault.vector == VEC_BREAK;
     return e;
@@ -369,6 +377,7 @@ struct Coverage {
     long store_side = 0;              // cacheable stores that entered the store buffer
     long room_cacheable = 0, room_uncacheable = 0, room_faulted = 0;  // waits for room, by verdict
     long entered_as_room_came = 0;    // a store entered the cycle the buffer had room again
+    long deferred_taken = 0, deferred_in_user = 0;
 };
 
 struct Bench {
@@ -513,16 +522,21 @@ struct Bench {
             case OPC_ERET:
                 s.writes_flags = true;
                 break;
-            case OPC_TRAP: {
-                static const int VECS[] = {VEC_SYSCALL, VEC_BREAK, VEC_ILLEGAL,
-                                           VEC_TLB_MISS, VEC_BUS_FAULT};
-                const int v = VECS[rnd.below(5)];
-                const bool fetch = v == VEC_TLB_MISS || v == VEC_BUS_FAULT;
-                s.fault = {true, v, fetch ? (v == VEC_TLB_MISS ? FAULT_TLB_MISS : FAULT_BUS)
-                                          : FAULT_NONE,
-                           fetch ? ACC_EXEC : 0};
+            case OPC_TRAP:
+                // ID's trap op for a deferred bus fault carries the write's
+                // physical address in the slot's.
+                if (rnd.chance(1, 6)) {
+                    s.fault = {true, VEC_BUS_FAULT, FAULT_DEFERRED_BUS, ACC_WRITE};
+                } else {
+                    static const int VECS[] = {VEC_SYSCALL, VEC_BREAK, VEC_ILLEGAL,
+                                               VEC_TLB_MISS, VEC_BUS_FAULT};
+                    const int  v     = VECS[rnd.below(5)];
+                    const bool fetch = v == VEC_TLB_MISS || v == VEC_BUS_FAULT;
+                    const int  type  = !fetch ? FAULT_NONE
+                                     : v == VEC_TLB_MISS ? FAULT_TLB_MISS : FAULT_BUS;
+                    s.fault = {true, v, type, fetch ? ACC_EXEC : 0};
+                }
                 break;
-            }
             default:
                 break;
         }
@@ -716,6 +730,7 @@ struct Bench {
             diff("fault_record.addr", dut->o_fault_record_addr, e.fault_record.addr);
             diff("fault_record.status", dut->o_fault_record_status, e.fault_record.status);
         }
+        diff("deferred_taken", dut->o_deferred_taken, e.deferred_taken);
         diff("retire_count", dut->o_retire_count, (uint64_t)e.retire_count);
         diff("prog_end", dut->o_prog_end, e.prog_end);
         report("WB's effects");
@@ -912,6 +927,10 @@ struct Bench {
             if (next.prog_end) cov.prog_end++;
             if (next.fault_record.valid)
                 (m2.fault.access == ACC_EXEC ? cov.record_fetch : cov.record_access)++;
+            if (next.deferred_taken) {
+                cov.deferred_taken++;
+                if (!supervisor) cov.deferred_in_user++;
+            }
             else if (next.trap)
                 cov.trap_unrecorded++;
             if (next.write_en[0] && m2.dst.index == REG_SP)
@@ -993,6 +1012,8 @@ struct Bench {
                " cacheable %ld, uncacheable %ld, faulted %ld\n",
                cov.store_side, cov.entered_as_room_came, cov.room_cacheable,
                cov.room_uncacheable, cov.room_faulted);
+        printf("  deferred bus faults taken %ld, in user mode %ld\n",
+               cov.deferred_taken, cov.deferred_in_user);
 
         for (int c = 0; c < OP_CLASSES; c++) {
             char what[64];
@@ -1030,6 +1051,8 @@ struct Bench {
         require("held a cacheable store for room", cov.room_cacheable);
         require("held an uncacheable store for room", cov.room_uncacheable);
         require("held a store whose translation faulted for room", cov.room_faulted);
+        require("took a deferred bus fault", cov.deferred_taken);
+        require("took a deferred bus fault in user mode", cov.deferred_in_user);
     }
 };
 

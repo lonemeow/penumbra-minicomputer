@@ -13,8 +13,11 @@
 // completes. Its full is the entry's valid bit: registered and exact.
 //
 // A buffered store's write that the bus faults is a deferred bus fault
-// (doc/system/architecture.md, "Deferred Bus Faults"), which the uncore
-// does not hold yet: the simulation stops on one.
+// (doc/system/architecture.md, "Deferred Bus Faults"). The uncore holds
+// one, with the write's physical address, until WB says its trap was
+// taken; one the bus reports meanwhile is not recorded. The core takes the
+// trap only with the buffer empty, so no store made before the trap
+// faults inside its handler.
 
 module penumbra4_uncore
     import penumbra_pkg::*;
@@ -38,9 +41,14 @@ module penumbra4_uncore
     output line_t       o_line,         // valid with a read's done
 
     // ── The store side ───────────────────────────────────────────
-    input  logic        i_store_enq,
-    input  store_t      i_store,
-    output logic        o_store_full,
+    input  logic            i_store_enq,
+    input  store_t          i_store,
+    output logic            o_store_full,
+    output logic            o_store_empty,
+
+    // ── The deferred bus fault ───────────────────────────────────
+    output deferred_fault_t o_deferred,
+    input  logic            i_deferred_taken,   // WB took its trap
 
     // ── External bus ─────────────────────────────────────────────
     output paddr_t      o_bus_addr,
@@ -114,7 +122,8 @@ module penumbra4_uncore
         store_q <= store_d;
     end
 
-    assign o_store_full = store_valid_q;
+    assign o_store_full  = store_valid_q;
+    assign o_store_empty = !store_valid_q;
 
     // ── The select ───────────────────────────────────────────────
     // The buffered store's write goes to the bus master as a word write.
@@ -185,6 +194,30 @@ module penumbra4_uncore
 
     assign o_fault = bus_fault_q;
 
+    // ── The deferred bus fault ───────────────────────────────────
+    deferred_fault_t deferred_q, deferred_d;
+    logic            store_faulted;     // the buffered store's write faulted
+
+    assign store_faulted = store_done && bus_fault_q;
+
+    always_comb begin
+        deferred_d = deferred_q;
+        if (i_deferred_taken) begin
+            deferred_d.valid = 1'b0;
+        end
+        if (!deferred_q.valid && store_faulted) begin
+            deferred_d = '{valid: 1'b1, addr: store_q.addr};
+        end
+    end
+
+    always_ff @(posedge i_clk) begin
+        // Only need to clear valid bit; address is only read when valid is set
+        if (i_rst) deferred_q.valid <= 1'b0;
+        else       deferred_q <= deferred_d;
+    end
+
+    assign o_deferred = deferred_q;
+
     // ── Contract ─────────────────────────────────────────────────
     // The port's handshake (doc/internals/penumbra3/uncore-port.md,
     // "Handshake"): a requester holds its request unchanged through its
@@ -211,16 +244,16 @@ module penumbra4_uncore
 
     // The store side (doc/internals/penumbra3/uncore-port.md, "The store
     // side"): full is exact, so a store enters only while the entry is
-    // free.
+    // free. WB takes only a trap the uncore holds, and only with the store
+    // buffer empty, so no write can fault in the cycle the hold lets go.
     assert property (@(posedge i_clk) disable iff (i_rst)
         i_store_enq |-> !store_valid_q)
         else $error("penumbra4_uncore: a store entered a full store buffer");
-
-    // The bus faulting a buffered store's write is a deferred bus fault,
-    // which the uncore does not hold yet.
     assert property (@(posedge i_clk) disable iff (i_rst)
-        !(store_done && bus_fault_q))
-        else $error("penumbra4_uncore: the bus faulted the write of a buffered store at 0x%08x, which a deferred bus fault carries",
-                    store_q.addr);
+        i_deferred_taken |-> deferred_q.valid)
+        else $error("penumbra4_uncore: a deferred bus fault taken with none held");
+    assert property (@(posedge i_clk) disable iff (i_rst)
+        i_deferred_taken |-> !store_valid_q)
+        else $error("penumbra4_uncore: a deferred bus fault taken with a store still buffered");
 
 endmodule
