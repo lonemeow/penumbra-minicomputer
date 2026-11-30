@@ -35,18 +35,6 @@ module penumbra4_decode
         return fault;
     endfunction
 
-    // An op that does nothing but take its fault.
-    function automatic op_t trap_op(fault_t fault, vaddr_t pc, prediction_t prediction);
-        op_t trap;
-        trap            = '0;
-        trap.op_class   = OPC_TRAP;
-        trap.alu_fn     = ALU_PASS;
-        trap.fault      = fault;
-        trap.pc         = pc;
-        trap.prediction = prediction;
-        return trap;
-    endfunction
-
     localparam reg_ref_t USP_REF = '{en: 1'b1, user: 1'b1, index: REG_SP};
 
     op_t op;
