@@ -73,7 +73,7 @@ module penumbra4_core
 
     // ── The sysreg devices ───────────────────────────────────────
     output sysreg_req_t      o_sysreg,
-    input  sysreg_rsp_t      i_sysreg,
+    input  word_t            i_sysreg_rdata,
 
     // ── The MMU's fault registers ────────────────────────────────
     output fault_record_t    o_fault_record,
@@ -246,7 +246,7 @@ module penumbra4_core
         .i_access_done  (i_dcache_done),
         .i_access_word  (i_dcache_access_word),
         .i_access_fault (i_dcache_access_fault),
-        .i_sysreg       (i_sysreg),
+        .i_sysreg_rdata (i_sysreg_rdata),
         .o_pair         (mem2_pair_q)
     );
 

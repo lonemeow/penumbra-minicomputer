@@ -77,7 +77,6 @@ module penumbra4_mem_wb_test
     input  logic                      i_hit,
     input  logic [31:0]               i_word,
     input  logic [31:0]               i_sysreg_rdata,
-    input  logic                      i_sysreg_unbuilt,
 
     // ── The access the L1-D carries ──────────────────────────────
     output logic                      o_access_req,
@@ -188,16 +187,12 @@ module penumbra4_mem_wb_test
     logic          flush;
     pair_t         mem1_pair, mem2_pair, committed;
     sysreg_req_t   sysreg_req;
-    sysreg_rsp_t   sysreg_rsp;
     uncore_req_t   access;
     store_t        store;
     reg_write_t [1:0] reg_write;
     status_write_t status_write;
     wb_redirect_t  redirect;
     fault_record_t fault_record;
-
-    assign sysreg_rsp.rdata   = i_sysreg_rdata;
-    assign sysreg_rsp.unbuilt = i_sysreg_unbuilt;
 
     penumbra4_stage_mem1 u_mem1 (
         .i_clk          (i_clk),
@@ -233,7 +228,7 @@ module penumbra4_mem_wb_test
         .i_access_done  (i_access_done),
         .i_access_word  (i_access_word),
         .i_access_fault (i_access_fault),
-        .i_sysreg       (sysreg_rsp),
+        .i_sysreg_rdata (i_sysreg_rdata),
         .o_pair         (mem2_pair)
     );
 

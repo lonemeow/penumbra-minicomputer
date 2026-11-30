@@ -287,14 +287,6 @@ package penumbra4_pkg;
         word_t         wdata;
     } sysreg_req_t;
 
-    // The machine's answer, held from the cycle after a request until the
-    // next: the register's value, or that the device is one the machine
-    // has not built yet.
-    typedef struct packed {
-        word_t rdata;
-        logic  unbuilt;
-    } sysreg_rsp_t;
-
     // ── The core-to-uncore port ─────────────────────────────────
     // A requester's request (doc/internals/penumbra3/uncore-port.md): a
     // line read when cacheable, else a word read or, with we, a word

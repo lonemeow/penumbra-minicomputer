@@ -246,7 +246,7 @@ RUNNER_PROVIDES_penumbra3 = mmu mmu-d mmu-i cache l2 wrspr machid perfctr timer 
 # a program that requires one it lacks is skipped, and the skip is listed.
 RUNNER_MOD_penumbra4      = machine_penumbra4_sim
 RUNNER_TBS_penumbra4      = tb_penumbra4_prog
-RUNNER_PROVIDES_penumbra4 = mmu mmu-d mmu-i wrspr uart bus bus-fault deferred-bus-fault machid perfctr
+RUNNER_PROVIDES_penumbra4 = mmu mmu-d mmu-i wrspr uart bus bus-fault deferred-bus-fault machid perfctr timer
 
 # Runner config keys on the base generation, so a variant inherits the
 # DUT wrapper, testbenches, and capability set unchanged. A variant whose
@@ -1373,7 +1373,8 @@ SRC_MACHINE_penumbra3 = hw/rtl/machine/machine_penumbra3.sv \
 # the sysreg devices it binds from soc/.
 SRC_MACHINE_penumbra4 = hw/rtl/machine/machine_penumbra4.sv \
                         hw/rtl/soc/cpuid.sv hw/rtl/soc/machid.sv \
-                        hw/rtl/soc/busctl.sv
+                        hw/rtl/soc/busctl.sv \
+                        hw/rtl/soc/timer.sv hw/rtl/soc/timer_prescaled.sv
 
 # Board-common helpers only — each registry entry names its own top
 # file, so sibling tops never leak into each other's builds. The PLL

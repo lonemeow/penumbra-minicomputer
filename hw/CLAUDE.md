@@ -186,8 +186,7 @@ order `doc/internals/penumbra4/structure.md` ("Bring-up") gives.
   the store side, and any store held in MEM1's register while the store
   buffer is full; a load the L1-D had no word for, or an uncacheable
   store, handed to the L1-D, its word or bus fault taken into the waiting
-  slot at the L1-D's done; a sysreg device's answer, or the
-  illegal-instruction trap for a device not built yet.
+  slot at the L1-D's done; an `RDSYS`'s answer from its device.
 - `penumbra4_stage_wb.sv` — WB: registers every effect (register writes,
   status writes, the MMU's fault record, the redirect and flush, a
   deferred bus fault's taking, program end) a cycle ahead of where it
@@ -285,8 +284,7 @@ exposed external bus.
   two L1s, the shared `mmu_v2` at the machine's `TLB_SETS`, `TLB_WAYS`
   and `TLB_PINNED` (256×2 and 8 by default), the uncore and the sysreg
   devices inside (the MMU, CPU and machine identity, the perfctr, the bus
-  controller; an access to the timer's, not built yet, stops the sim and
-  traps on a board).
+  controller, the timer through `timer_prescaled`).
 
 ### Penumbra/1 core (`rtl/penumbra1/`)
 - `cpu_core.sv` — full CPU integration: datapath + sequencer + ROM
@@ -352,6 +350,9 @@ exposed external bus.
   `build/hex/<prog>.hex`).
 - `cpuid.sv` — read-only CPU identity (sysreg device 1, regs 0–4).
 - `machid.sv` — read-only board identity (sysreg device 8).
+- `timer.sv` — the interval timer (sysreg device 7) on a tick it is
+  given; `timer_prescaled.sv` puts it on a tick near 1 MHz, prescaled
+  from the CPU clock.
 
 ### I/O peripherals (`rtl/io/`)
 - `uart.sv` — NS16550A-compatible. Two-stage baud generator

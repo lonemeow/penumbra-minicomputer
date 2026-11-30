@@ -12,11 +12,11 @@
 // commits.
 //
 // The sysreg devices are the MMU, the CPU's identity and counters, the
-// board's identity and the bus controller. The MMU is the shared version-2
-// one at the geometry the parameters give, which software reads from
-// MMU_CONFIG. The caches have no arrays and read as absent. The timer's
-// device is not built yet: an access to it stops the simulation, and on a
-// board takes the illegal-instruction trap. Nothing takes an interrupt.
+// board's identity, the bus controller and the timer. The MMU is the
+// shared version-2 one at the geometry the parameters give, which software
+// reads from MMU_CONFIG. The caches have no arrays and read as absent.
+// Nothing takes an interrupt yet: the timer's interrupt request and the
+// machine's interrupt inputs go nowhere.
 
 module machine_penumbra4
     import penumbra_pkg::*;
@@ -136,7 +136,7 @@ module machine_penumbra4
     line_t       uc_line_q;
 
     sysreg_req_t sysreg_req;
-    sysreg_rsp_t sysreg_rsp_q, sysreg_rsp;
+    word_t       sysreg_rdata_q, sysreg_rdata;
 
     pair_t            committed_q;
     reg_write_t [1:0] reg_write_q;
@@ -185,7 +185,7 @@ module machine_penumbra4
         .i_deferred              (deferred_q),
         .o_deferred_taken        (deferred_taken_q),
         .o_sysreg                (sysreg_req),
-        .i_sysreg                (sysreg_rsp),
+        .i_sysreg_rdata          (sysreg_rdata),
         .o_fault_record          (fault_record_q),
         .o_committed             (committed_q),
         .o_sr                    (o_sr),
@@ -371,10 +371,12 @@ module machine_penumbra4
     // registers in that later cycle, and its answer bypasses this one. Every
     // unassigned device reads 0, which is how the caches, with no arrays,
     // read as absent.
-    word_t cpuid_rdata, perfctr_rdata, machid_rdata, busctl_rdata;
-    logic  busctl_we;
+    word_t cpuid_rdata, perfctr_rdata, machid_rdata, busctl_rdata, timer_rdata;
+    logic  busctl_we, timer_we;
+    logic  timer_irq;
 
     assign busctl_we = sysreg_req.valid && sysreg_req.write && (sysreg_req.dev == SYSDEV_BUS);
+    assign timer_we  = sysreg_req.valid && sysreg_req.write && (sysreg_req.dev == SYSDEV_TIMER);
 
     cpuid #(
         .CPU_NAME2 (32'h0000342F)    // "/4\0\0"
@@ -414,25 +416,33 @@ module machine_penumbra4
         .o_cfg_en    (o_bus_cfg_en)
     );
 
-    function automatic logic unbuilt_device(sysdev_t dev);
-        return dev inside {SYSDEV_TIMER};
-    endfunction
+    timer_prescaled #(
+        .CPU_FREQ (CPU_FREQ)
+    ) u_timer (
+        .i_clk       (i_clk),
+        .i_rst       (i_rst),
+        .i_sys_reg   (sysreg_req.sysreg),
+        .i_sys_wdata (sysreg_req.wdata),
+        .i_sys_we    (timer_we),
+        .o_sys_rdata (timer_rdata),
+        .o_irq       (timer_irq)
+    );
 
-    sysreg_rsp_t sysreg_rsp_d;
+    word_t sysreg_rdata_d;
 
     always_comb begin
-        sysreg_rsp_d.unbuilt = unbuilt_device(sysreg_req.dev);
         case (sysreg_req.dev)
             SYSDEV_CPU: begin
                 if (sysreg_req.sysreg <= SYSREG_CPU_NAME3) begin
-                    sysreg_rsp_d.rdata = cpuid_rdata;
+                    sysreg_rdata_d = cpuid_rdata;
                 end else begin
-                    sysreg_rsp_d.rdata = perfctr_rdata;
+                    sysreg_rdata_d = perfctr_rdata;
                 end
             end
-            SYSDEV_BUS:  sysreg_rsp_d.rdata = busctl_rdata;
-            SYSDEV_MACH: sysreg_rsp_d.rdata = machid_rdata;
-            default:     sysreg_rsp_d.rdata = '0;
+            SYSDEV_BUS:   sysreg_rdata_d = busctl_rdata;
+            SYSDEV_TIMER: sysreg_rdata_d = timer_rdata;
+            SYSDEV_MACH:  sysreg_rdata_d = machid_rdata;
+            default:      sysreg_rdata_d = '0;
         endcase
     end
 
@@ -444,8 +454,8 @@ module machine_penumbra4
 
     always_ff @(posedge i_clk) begin
         if (sysreg_req.valid) begin
-            sysreg_rsp_q  <= sysreg_rsp_d;
-            mmu_answers_q <= (sysreg_req.dev == SYSDEV_MMU);
+            sysreg_rdata_q <= sysreg_rdata_d;
+            mmu_answers_q  <= (sysreg_req.dev == SYSDEV_MMU);
         end
     end
 
@@ -453,22 +463,13 @@ module machine_penumbra4
     // asked sits in MEM1's register, so nothing launches a translation or
     // writes the MMU until it leaves.
     always_comb begin
-        sysreg_rsp = sysreg_rsp_q;
+        sysreg_rdata = sysreg_rdata_q;
         if (mmu_answers_q) begin
-            sysreg_rsp.rdata = mmu_rdata;
+            sysreg_rdata = mmu_rdata;
         end
     end
 
-    logic unused_inputs;
-    assign unused_inputs = ^{i_irq, i_timer_irq};
-
-    // ── Contract ─────────────────────────────────────────────────
-    always_ff @(posedge i_clk) begin
-        if (!i_rst && sysreg_req.valid) begin
-            assert (!unbuilt_device(sysreg_req.dev))
-                else $fatal(1, "machine_penumbra4: a sysreg access to device %0d, which the machine does not build yet",
-                            sysreg_req.dev);
-        end
-    end
+    logic unused_interrupts;
+    assign unused_interrupts = ^{i_irq, i_timer_irq, timer_irq};
 
 endmodule

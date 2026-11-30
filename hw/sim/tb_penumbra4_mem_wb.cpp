@@ -14,8 +14,7 @@
 //   to the L1-D as the pair leaves, and the pair waits in MEM2's register
 //   until the L1-D's done puts the word, or a bus fault, into it. A store
 //   waits in MEM1's register while the store buffer is full, whatever its
-//   verdict. A sysreg op takes its device's answer, or the
-//   illegal-instruction trap when the device is not built.
+//   verdict. An RDSYS takes its device's answer.
 // - WB decides from MEM2's register and registers every effect, so each
 //   lands a cycle later: the register and status writes, the redirect and
 //   its flush, the retirement and program end. An op that faults takes its
@@ -330,11 +329,6 @@ struct Verdict {
     uint32_t word;
 };
 
-struct Answer {
-    uint32_t rdata;
-    bool     unbuilt;
-};
-
 // ── Describing a cycle for a failure report ────────────────────────────────
 
 static void describe(const char* where, const Slot& s) {
@@ -370,7 +364,7 @@ struct Coverage {
     long access_held_behind_trap = 0; // a flush decided while an access waits in MEM1
     long back_to_back_access = 0;     // a request in the cycle after a waited access commits
     long ex_held_valid = 0;
-    long rdsys = 0, sysreg_unbuilt = 0;
+    long rdsys = 0;
     long write_ssp = 0, write_usp = 0, write_dst2 = 0;
     long eret = 0, wrsys = 0, prog_end = 0, resets = 0;
     long record_fetch = 0, record_access = 0, trap_unrecorded = 0;
@@ -398,7 +392,7 @@ struct Bench {
     bool     verdict_live = false;   // the access in MEM1's register launched
     Verdict  verdict{};
     bool     answer_live = false;    // the sysreg op in MEM1's register asked
-    Answer   answer{};
+    uint32_t answer = 0;
     long     done_at = -1;           // the cycle the L1-D's done comes, if an access is up
     long     requested_at = -1;
     long     full_until = -1;        // the last cycle the store buffer is full
@@ -623,9 +617,8 @@ struct Bench {
         dut->i_hit       = verdict.hit;
         dut->i_word      = verdict.word;
 
-        if (!answer_live) answer = {rnd.next(), rnd.chance(1, 2)};
-        dut->i_sysreg_rdata   = answer.rdata;
-        dut->i_sysreg_unbuilt = answer.unbuilt;
+        if (!answer_live) answer = rnd.next();
+        dut->i_sysreg_rdata = answer;
 
         dut->i_access_done  = done;
         dut->i_access_word  = done ? done_word : rnd.next();
@@ -790,14 +783,8 @@ struct Bench {
                 m2_in.pending  = true;
             }
         }
-        if (m1.valid && is_sysreg(m1.op_class) && !m1.fault.valid) {
-            if (answer.unbuilt) {
-                m2_in.fault.valid       = true;
-                m2_in.fault.vector      = VEC_ILLEGAL;
-                m2_in.fault.status_type = FAULT_NONE;
-            } else if (m1.op_class == OPC_RDSYS) {
-                m2_in.result = answer.rdata;
-            }
+        if (m1.valid && m1.op_class == OPC_RDSYS && !m1.fault.valid) {
+            m2_in.result = answer;
         }
 
         // MEM1's work on the slot in EX's register.
@@ -882,7 +869,7 @@ struct Bench {
                 verdict_live = launched;
                 if (launched) verdict = gen_verdict(ex);
                 answer_live = asked;
-                if (asked) answer = {rnd.next(), rnd.chance(1, 8)};
+                if (asked) answer = rnd.next();
             }
             if (flush_q) {
                 m1.valid = m2.valid = false;
@@ -941,8 +928,6 @@ struct Bench {
                                    || m2.fault.status_type == FAULT_PROT)
                 && m2.op_class == OPC_MEM)
                 cov.translation_fault++;
-            if (m2.fault.valid && m2.fault.vector == VEC_ILLEGAL && is_sysreg(m2.op_class))
-                cov.sysreg_unbuilt++;
             if (m2.op_class == OPC_MEM && m2.fault.valid && m2.fault.status_type == FAULT_NONE)
                 cov.earlier_fault_kept++;
         }
@@ -996,9 +981,9 @@ struct Bench {
                cov.load_hits, cov.load_accesses, cov.store_accesses,
                cov.latency[0], cov.latency[1], cov.latency[2]);
         printf("  faults: bus on a load %ld, on a store %ld; translation %ld; alignment %ld;"
-               " an earlier one kept %ld; unbuilt device %ld\n",
+               " an earlier one kept %ld\n",
                cov.bus_fault_load, cov.bus_fault_store, cov.translation_fault,
-               cov.align_fault, cov.earlier_fault_kept, cov.sysreg_unbuilt);
+               cov.align_fault, cov.earlier_fault_kept);
         printf("  an access held behind a trap %ld; back-to-back accesses %ld;"
                " EX held with an op %ld\n",
                cov.access_held_behind_trap, cov.back_to_back_access, cov.ex_held_valid);
@@ -1031,7 +1016,6 @@ struct Bench {
         require("took a translation fault", cov.translation_fault);
         require("took an alignment fault", cov.align_fault);
         require("kept an earlier fault on an access", cov.earlier_fault_kept);
-        require("trapped on an unbuilt device", cov.sysreg_unbuilt);
         require("held an access behind a trap", cov.access_held_behind_trap);
         require("sent an access right after a waited one committed", cov.back_to_back_access);
         require("held EX with an op", cov.ex_held_valid);
