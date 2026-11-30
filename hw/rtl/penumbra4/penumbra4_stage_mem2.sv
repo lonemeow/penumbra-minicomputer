@@ -1,14 +1,29 @@
 // penumbra4_stage_mem2 — MEM2: takes the access's verdicts and finishes
-// the access or hands it to the L1-D.
+// the access or hands it on.
 //
-// A translation fault is the access's, unless MEM1 found one first. A load
-// the L1-D hit takes its word. Any other access, a load the L1-D had no
-// word for or an uncacheable store's write, is handed to the L1-D as the
-// pair leaves, and the slot says so: WB holds the pair, so the pair waits
-// in this stage's register, which is the one WB decides from. The L1-D's
-// word, or its bus fault, enters the slot there at its done
-// (doc/internals/penumbra4/structure.md, "A missed load holds its pair at
-// WB").
+// An access ends one of four ways as its pair leaves:
+//   1. a translation fault, unless MEM1 found a fault first;
+//   2. a load the L1-D hit takes its word;
+//   3. a cacheable store goes on the store side, into the uncore's store
+//      buffer, and is done;
+//   4. any other access, a load the L1-D had no word for or an uncacheable
+//      store's write, is handed to the L1-D, and the slot says so. WB
+//      holds the pair in this stage's register, which it decides from,
+//      until the L1-D's word or bus fault enters the slot at its done
+//      (doc/internals/penumbra4/structure.md, "A missed load holds its
+//      pair at WB").
+//
+// A store on the store side is done as it leaves. That is safe because
+// nothing can stop it from committing:
+//   - WB holds this stage in any cycle it decides a flush;
+//   - so the store leaves only as the op ahead of it commits without one;
+//   - and no older op is left in flight.
+//
+// A store waits in MEM1's register while the store buffer is full, a
+// cacheable one or not: its cacheability is the translation's verdict,
+// which comes too late for a hold (doc/internals/penumbra4/structure.md,
+// "The stage contract"). An uncacheable store would wait at the uncore
+// anyway, as a word access waits for the buffer to drain.
 //
 // A loaded sub-word is extracted and extended here, from the hit's word or
 // the access's.
@@ -39,6 +54,11 @@ module penumbra4_stage_mem2
     input  logic        i_hit,
     input  word_t       i_word,
 
+    // ── The store side ───────────────────────────────────────────
+    output logic        o_store_enq,
+    output store_t      o_store,
+    input  logic        i_store_full,
+
     // ── The access the L1-D carries ──────────────────────────────
     output logic        o_access_req,
     output uncore_req_t o_access,
@@ -66,6 +86,8 @@ module penumbra4_stage_mem2
     slot_t y_out;
     logic  is_access;
     logic  is_sysreg;
+    logic  waits_for_room;
+    logic  enters_store_side;
     logic  needs_access;
     logic  leaving;
     word_t hit_value;
@@ -74,7 +96,8 @@ module penumbra4_stage_mem2
     assign is_access = y.valid && (y.op.op_class == OPC_MEM) && !y.op.fault.valid;
     assign is_sysreg = y.valid && (y.op.op_class inside {OPC_RDSYS, OPC_WRSYS})
                     && !y.op.fault.valid;
-    assign leaving   = y.valid && !i_hold && !i_flush;
+    assign waits_for_room = is_access && y.op.store && i_store_full;
+    assign leaving   = y.valid && !i_hold && !waits_for_room && !i_flush;
 
     byte_ext u_extract_hit (
         .i_data     (i_word),
@@ -85,8 +108,9 @@ module penumbra4_stage_mem2
     );
 
     always_comb begin
-        y_out        = y;
-        needs_access = 1'b0;
+        y_out             = y;
+        enters_store_side = 1'b0;
+        needs_access      = 1'b0;
         if (is_access) begin
             if (i_fault != FAULT_NONE) begin
                 y_out.op.fault.valid       = 1'b1;
@@ -95,6 +119,8 @@ module penumbra4_stage_mem2
                 y_out.op.fault.access      = access_of(y.op.store);
             end else if (!y.op.store && i_hit) begin
                 y_out.result = hit_value;
+            end else if (y.op.store && i_cacheable) begin
+                enters_store_side = 1'b1;
             end else begin
                 needs_access         = 1'b1;
                 y_out.access_pending = 1'b1;
@@ -110,6 +136,11 @@ module penumbra4_stage_mem2
             end
         end
     end
+
+    assign o_store_enq        = leaving && enters_store_side;
+    assign o_store.addr       = i_paddr;
+    assign o_store.byte_en    = y.byte_en;
+    assign o_store.wdata      = y.wdata;
 
     assign o_access_req       = leaving && needs_access;
     assign o_access.cacheable = i_cacheable;
@@ -162,6 +193,7 @@ module penumbra4_stage_mem2
         if (!i_hold) begin
             pair_d         = i_pair;
             pair_d.y       = y_out;
+            pair_d.x.valid = i_pair.x.valid && !waits_for_room;
             pair_d.y.valid = leaving;
         end else if (waits_on_access && i_access_done) begin
             pair_d.y = waiting;
@@ -180,7 +212,7 @@ module penumbra4_stage_mem2
         end
     end
 
-    assign o_hold = i_hold;
+    assign o_hold = i_hold || waits_for_room;
     assign o_pair = pair_q;
 
     // ── Contract ─────────────────────────────────────────────────
@@ -210,17 +242,13 @@ module penumbra4_stage_mem2
         else $fatal(1, "penumbra4_stage_mem2: a flush dropped a pair at 0x%08x whose access the L1-D carries",
                     pair_q.y.op.pc);
     assert property (@(posedge i_clk) disable iff (i_rst)
-        o_access_req |-> !(i_hold || i_flush))
+        (o_access_req || o_store_enq) |-> !(i_hold || i_flush))
         else $fatal(1, "penumbra4_stage_mem2: an access from a pair that did not leave");
 
-    // The store side, which carries a cacheable store's write, is not built;
-    // with translation off no store is cacheable.
-    always_ff @(posedge i_clk) begin
-        if (!i_rst && o_access_req) begin
-            assert (!(y.op.store && i_cacheable))
-                else $fatal(1, "penumbra4_stage_mem2: a cacheable store at 0x%08x, which the store side carries",
-                            y.op.pc);
-        end
-    end
+    // The store side's full is exact: a store enters only while it is low.
+    assert property (@(posedge i_clk) disable iff (i_rst)
+        o_store_enq |-> !i_store_full)
+        else $fatal(1, "penumbra4_stage_mem2: a store at 0x%08x entered a full store buffer",
+                    y.op.pc);
 
 endmodule

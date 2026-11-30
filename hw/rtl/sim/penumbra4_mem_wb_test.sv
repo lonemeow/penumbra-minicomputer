@@ -4,7 +4,9 @@
 // feeds the next, WB's hold passes back through MEM2 and MEM1 to EX, and
 // WB's flush clears all three. The testbench plays everything around them:
 // EX's register, the MMU's and the L1-D's verdicts on MEM1's launch, the
-// L1-D's access, the sysreg devices and the status.
+// L1-D's access, the store buffer, the sysreg devices and the status.
+// MEM1's hold, which EX takes, and WB's, which MEM2 takes, come out apart,
+// since MEM2 adds its own wait for the store buffer between them.
 //
 // EX's register is built from a junk input, with the fields the three
 // stages read of its Y slot brought out as ports, so an output that moved
@@ -56,6 +58,7 @@ module penumbra4_mem_wb_test
     input  logic [3:0]                i_flags,
     input  logic [31:0]               i_addr,
     output logic                      o_ex_hold,
+    output logic                      o_wb_hold,
 
     // ── MEM1's requests ──────────────────────────────────────────
     output logic                      o_launch,
@@ -86,6 +89,13 @@ module penumbra4_mem_wb_test
     input  logic                      i_access_done,
     input  logic [31:0]               i_access_word,
     input  logic                      i_access_fault,
+
+    // ── The store side ───────────────────────────────────────────
+    output logic                      o_store_enq,
+    output logic [31:0]               o_store_addr,
+    output logic [3:0]                o_store_byte_en,
+    output logic [31:0]               o_store_wdata,
+    input  logic                      i_store_full,
 
     // ── The status WB reads ──────────────────────────────────────
     input  logic                      i_supervisor,
@@ -179,6 +189,7 @@ module penumbra4_mem_wb_test
     sysreg_req_t   sysreg_req;
     sysreg_rsp_t   sysreg_rsp;
     uncore_req_t   access;
+    store_t        store;
     reg_write_t [1:0] reg_write;
     status_write_t status_write;
     wb_redirect_t  redirect;
@@ -213,6 +224,9 @@ module penumbra4_mem_wb_test
         .i_fault        (i_fault),
         .i_hit          (i_hit),
         .i_word         (i_word),
+        .o_store_enq    (o_store_enq),
+        .o_store        (store),
+        .i_store_full   (i_store_full),
         .o_access_req   (o_access_req),
         .o_access       (access),
         .i_access_done  (i_access_done),
@@ -240,6 +254,7 @@ module penumbra4_mem_wb_test
     );
 
     assign o_ex_hold          = mem1_hold;
+    assign o_wb_hold          = wb_hold;
 
     assign o_sysreg_valid     = sysreg_req.valid;
     assign o_sysreg_write     = sysreg_req.write;
@@ -252,6 +267,10 @@ module penumbra4_mem_wb_test
     assign o_access_we        = access.we;
     assign o_access_byte_en   = access.byte_en;
     assign o_access_wdata     = access.wdata;
+
+    assign o_store_addr       = store.addr;
+    assign o_store_byte_en    = store.byte_en;
+    assign o_store_wdata      = store.wdata;
 
     always_comb begin
         o_committed_x_valid           = committed.x.valid;

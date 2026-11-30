@@ -9,20 +9,22 @@
 //   launches the access's translation and lookup as its pair leaves. An
 //   RDSYS or a WRSYS with no fault asks its device as its pair leaves.
 // - MEM2 takes the verdicts on that launch. A translation fault is the
-//   access's; a load that hits takes the word; any other access goes to
-//   the L1-D as the pair leaves, and the pair waits in MEM2's register
-//   until the L1-D's done puts the word, or a bus fault, into it. A sysreg
-//   op takes its device's answer, or the illegal-instruction trap when the
-//   device is not built.
+//   access's; a load that hits takes the word; a cacheable store goes on
+//   the store side as the pair leaves, and is done; any other access goes
+//   to the L1-D as the pair leaves, and the pair waits in MEM2's register
+//   until the L1-D's done puts the word, or a bus fault, into it. A store
+//   waits in MEM1's register while the store buffer is full, whatever its
+//   verdict. A sysreg op takes its device's answer, or the
+//   illegal-instruction trap when the device is not built.
 // - WB decides from MEM2's register and registers every effect, so each
 //   lands a cycle later: the register and status writes, the redirect and
 //   its flush, the retirement and program end. An op that faults takes its
 //   trap and changes nothing else, and a fault that carries an address
 //   goes to the MMU's fault registers: a fetch's at the op's PC, an
 //   access's at its address, with FAULT_STATUS composed from the fault's
-//   type and access and the mode the op ran in. WB holds while the pair waits on its
-//   access, and in the cycle it decides a flush, so the pair behind stays
-//   where the flush clears it and makes no access.
+//   type and access and the mode the op ran in. WB holds while the pair
+//   waits on its access, and in the cycle it decides a flush, so the pair
+//   behind stays where the flush clears it and makes no access.
 // - A held stage keeps its pair, and a flush clears every stage.
 //
 // The model runs beside the RTL a cycle at a time: EX's register, which
@@ -36,7 +38,8 @@
 // cycle after its request and holds the same way. The L1-D's done comes two
 // or more cycles after the request, with its word and fault. In every other
 // cycle those inputs carry junk, so a stage that read one out of its time
-// would take junk. No store is cacheable, as the store side is not built.
+// would take junk. The store buffer is full from the cycle after a store
+// enters until its write completes, some cycles later.
 //
 // The op stream follows control flow, since WB stops the simulation on an
 // op that commits where control did not go: each op's PC is where the one
@@ -363,6 +366,9 @@ struct Coverage {
     long write_ssp = 0, write_usp = 0, write_dst2 = 0;
     long eret = 0, wrsys = 0, prog_end = 0, resets = 0;
     long record_fetch = 0, record_access = 0, trap_unrecorded = 0;
+    long store_side = 0;              // cacheable stores that entered the store buffer
+    long room_cacheable = 0, room_uncacheable = 0, room_faulted = 0;  // waits for room, by verdict
+    long entered_as_room_came = 0;    // a store entered the cycle the buffer had room again
 };
 
 struct Bench {
@@ -386,6 +392,7 @@ struct Bench {
     Answer   answer{};
     long     done_at = -1;           // the cycle the L1-D's done comes, if an access is up
     long     requested_at = -1;
+    long     full_until = -1;        // the last cycle the store buffer is full
 
     // The front end: the next op's PC and tag.
     uint32_t next_pc = 0;
@@ -533,17 +540,23 @@ struct Bench {
         return s;
     }
 
-    // The verdict on the access s launched: a store is never cacheable, as
-    // the store side is not built.
+    // The verdict on the access s launched.
     Verdict gen_verdict(const Slot& s) {
         Verdict v;
         v.paddr     = rnd.next();
-        v.cacheable = !s.store && rnd.chance(1, 2);
+        v.cacheable = rnd.chance(1, 2);
         v.fault     = FAULT_NONE;
         if (rnd.chance(1, 16)) v.fault = rnd.chance(1, 2) ? FAULT_TLB_MISS : FAULT_PROT;
         v.hit       = rnd.below(hit_den) == 0;
         v.word      = rnd.next();
+        (void)s;
         return v;
+    }
+
+    // How long a store's write keeps the store buffer full.
+    int gen_write_latency() {
+        if (rnd.below(long_den) == 0) return 4 + rnd.below(12);
+        return 1 + rnd.below(3);
     }
 
     int gen_latency() {
@@ -553,7 +566,7 @@ struct Bench {
 
     // ── Driving the wrapper ───────────────────────────────────────
 
-    void drive(bool rst, bool done, uint32_t done_word, bool done_fault) {
+    void drive(bool rst, bool done, uint32_t done_word, bool done_fault, bool store_full) {
         fill_junk(dut->i_ex_junk, (int)dut->o_pair_bits, rnd);
         dut->i_rst               = rst;
         dut->i_ex_valid          = ex.valid;
@@ -603,6 +616,8 @@ struct Bench {
         dut->i_access_done  = done;
         dut->i_access_word  = done ? done_word : rnd.next();
         dut->i_access_fault = done ? done_fault : rnd.chance(1, 2);
+
+        dut->i_store_full = store_full;
 
         dut->i_supervisor = supervisor;
         dut->i_epc        = epc;
@@ -712,7 +727,8 @@ struct Bench {
         const bool     done       = !rst && done_at == cycle;
         const uint32_t done_word  = rnd.next();
         const bool     done_fault = rnd.chance(1, 8);
-        drive(rst, done, done_word, done_fault);
+        const bool     store_full = !rst && cycle <= full_until;
+        drive(rst, done, done_word, done_fault, store_full);
 
         if (!rst) check_effects();
 
@@ -724,24 +740,36 @@ struct Bench {
         const Redirect landing = rst ? effects.redirect : rtl_redirect();
         const bool    commits = m2.valid && !m2.pending && !flush_q;
         const Effects next    = decide(m2, commits, supervisor, epc);
-        bool          hold    = (m2.valid && m2.pending) || next.flush;
+        bool          hold    = (m2.valid && m2.pending) || next.flush;   // WB's, on MEM2
         if (!rst) {
-            diff("hold", dut->o_ex_hold, hold);
-            report("the hold");
-            hold = dut->o_ex_hold;
+            diff("WB's hold", dut->o_wb_hold, hold);
+            report("WB's hold");
+            hold = dut->o_wb_hold;
+        }
+
+        // A store in MEM1's register waits while the store buffer is full,
+        // whatever its verdict: MEM2 holds MEM1, and EX with it.
+        const bool m1_access = m1.valid && m1.op_class == OPC_MEM && !m1.fault.valid;
+        const bool room_wait = m1_access && m1.store && store_full;
+        bool       m1_hold   = hold || room_wait;
+        if (!rst) {
+            diff("MEM1's hold", dut->o_ex_hold, m1_hold);
+            report("MEM1's hold");
+            m1_hold = dut->o_ex_hold;
         }
 
         // MEM2's verdicts on the slot in MEM1's register.
-        const bool mem2_leaving = m1.valid && !hold && !flush_q;
+        const bool mem2_leaving = m1.valid && !m1_hold && !flush_q;
         Slot m2_in = m1;
-        bool needs_access = false;
-        const bool m1_access = m1.valid && m1.op_class == OPC_MEM && !m1.fault.valid;
+        bool needs_access = false, enters_store_side = false;
         if (m1_access) {
             if (!verdict_live) printf("  bench: an access in MEM1 with no verdict\n");
             if (verdict.fault != FAULT_NONE) {
                 m2_in.fault = {true, vector_of(verdict.fault), verdict.fault, access_of(m1.store)};
             } else if (!m1.store && verdict.hit) {
                 m2_in.result = extracted(verdict.word, m1.addr, m1.size, m1.sign_extend);
+            } else if (m1.store && verdict.cacheable) {
+                enters_store_side = true;
             } else {
                 needs_access   = true;
                 m2_in.pending  = true;
@@ -758,7 +786,7 @@ struct Bench {
         }
 
         // MEM1's work on the slot in EX's register.
-        const bool mem1_leaving = ex.valid && !hold && !flush_q;
+        const bool mem1_leaving = ex.valid && !m1_hold && !flush_q;
         Slot m1_in = ex;
         const bool ex_access = ex.valid && ex.op_class == OPC_MEM;
         if (ex_access) {
@@ -769,7 +797,8 @@ struct Bench {
         }
         const bool launch = mem1_leaving && ex_access;
         const bool ask    = mem1_leaving && is_sysreg(ex.op_class) && !ex.fault.valid;
-        const bool request = mem2_leaving && needs_access;
+        const bool request   = mem2_leaving && needs_access;
+        const bool store_enq = mem2_leaving && enters_store_side;
 
         if (!rst) {
             diff("launch", dut->o_launch, launch);
@@ -794,12 +823,21 @@ struct Bench {
                 diff("access.wdata", dut->o_access_wdata, m1.wdata);
             }
             report("MEM2's access");
+            diff("store enq", dut->o_store_enq, store_enq);
+            if (store_enq) {
+                diff("store.addr", dut->o_store_addr, verdict.paddr);
+                diff("store.byte_en", dut->o_store_byte_en, (uint64_t)m1.byte_en);
+                diff("store.wdata", dut->o_store_wdata, m1.wdata);
+            }
+            report("MEM2's store");
             count(next, hold, flush_q, request, done, done_fault);
+            count_stores(store_enq, room_wait && !hold && !flush_q);
         }
         // What the RTL asked of its neighbours, which they answer.
         const bool launched  = rst ? false : (bool)dut->o_launch;
         const bool asked     = rst ? false : (bool)dut->o_sysreg_valid;
         const bool requested = rst ? false : (bool)dut->o_access_req;
+        const bool entered   = rst ? false : (bool)dut->o_store_enq;
 
         tick();
 
@@ -810,6 +848,7 @@ struct Bench {
             ex = junk_slot();
             verdict_live = answer_live = false;
             done_at = -1;
+            full_until = -1;
             cov.resets++;
         } else {
             effects = next;
@@ -822,7 +861,7 @@ struct Bench {
                 if (done_fault)    m2.fault = {true, VEC_BUS_FAULT, FAULT_BUS, access_of(m2.store)};
                 else if (!m2.store) m2.result = extracted(done_word, m2.addr, m2.size, m2.sign_extend);
             }
-            if (!hold) {
+            if (!m1_hold) {
                 m1 = m1_in;
                 m1.valid = mem1_leaving;
                 verdict_live = launched;
@@ -839,10 +878,11 @@ struct Bench {
                 requested_at = cycle;
                 done_at = cycle + gen_latency();
             }
+            if (entered) full_until = cycle + gen_write_latency();
 
             if (flush_q) {
                 ex = junk_slot();
-            } else if (!hold) {
+            } else if (!m1_hold) {
                 ex = next_ex();
             }
         }
@@ -907,6 +947,20 @@ struct Bench {
         if (hold && ex.valid) cov.ex_held_valid++;
     }
 
+    // room_held: the store in MEM1's register waits for the store buffer,
+    // and for nothing else.
+    void count_stores(bool store_enq, bool room_held) {
+        if (store_enq) {
+            cov.store_side++;
+            if (cycle == full_until + 1) cov.entered_as_room_came++;
+        }
+        if (room_held) {
+            if (verdict.fault != FAULT_NONE) cov.room_faulted++;
+            else if (verdict.cacheable)      cov.room_cacheable++;
+            else                             cov.room_uncacheable++;
+        }
+    }
+
     void require(const char* what, long count) {
         tests++;
         if (count == 0) {
@@ -935,6 +989,10 @@ struct Bench {
                cov.prog_end, cov.resets);
         printf("  fault records: a fetch's %ld, an access's %ld; traps with none %ld\n",
                cov.record_fetch, cov.record_access, cov.trap_unrecorded);
+        printf("  store side: entered %ld, as the buffer had room again %ld; waited for room:"
+               " cacheable %ld, uncacheable %ld, faulted %ld\n",
+               cov.store_side, cov.entered_as_room_came, cov.room_cacheable,
+               cov.room_uncacheable, cov.room_faulted);
 
         for (int c = 0; c < OP_CLASSES; c++) {
             char what[64];
@@ -966,6 +1024,12 @@ struct Bench {
         require("recorded a fetch's fault", cov.record_fetch);
         require("recorded an access's fault", cov.record_access);
         require("took a trap that records nothing", cov.trap_unrecorded);
+        require("put a store on the store side", cov.store_side);
+        require("put a store on the store side as the buffer had room again",
+                cov.entered_as_room_came);
+        require("held a cacheable store for room", cov.room_cacheable);
+        require("held an uncacheable store for room", cov.room_uncacheable);
+        require("held a store whose translation faulted for room", cov.room_faulted);
     }
 };
 

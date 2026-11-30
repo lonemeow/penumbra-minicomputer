@@ -15,8 +15,9 @@
 // (doc/internals/penumbra3/uncore-port.md, "Read data"). The client
 // extracts a sub-word from it.
 //
-// The L1-D has no arrays: no lookup hits, and every load and every store's
-// write is an access.
+// The L1-D has no arrays: no lookup hits, and every load and every
+// uncacheable store's write is an access. A cacheable store's write goes
+// from MEM2 on the store side, past the L1-D.
 
 module penumbra4_dcache
     import penumbra_pkg::*;

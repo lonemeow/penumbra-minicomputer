@@ -119,6 +119,10 @@ module machine_penumbra4
     logic        mmu_busy_q;
     fault_record_t fault_record_q;
 
+    logic        store_enq;
+    store_t      store;
+    logic        store_full_q;
+
     logic        uc_fetch_valid_q;
     uncore_req_t uc_fetch_req_q;
     logic        uc_fetch_done;
@@ -171,6 +175,9 @@ module machine_penumbra4
         .i_data_paddr            (data_paddr),
         .i_data_cacheable        (data_cacheable),
         .i_data_fault            (data_fault),
+        .o_store_enq             (store_enq),
+        .o_store                 (store),
+        .i_store_full            (store_full_q),
         .o_sysreg                (sysreg_req),
         .i_sysreg                (sysreg_rsp),
         .o_fault_record          (fault_record_q),
@@ -299,8 +306,6 @@ module machine_penumbra4
         .i_uc_line      (uc_line_q)
     );
 
-    // MEM2 puts no store on the store side yet.
-    /* verilator lint_off PINCONNECTEMPTY */
     penumbra4_uncore u_uncore (
         .i_clk         (i_clk),
         .i_rst         (i_rst),
@@ -312,9 +317,9 @@ module machine_penumbra4
         .o_data_done   (uc_data_done),
         .o_fault       (uc_fault_q),
         .o_line        (uc_line_q),
-        .i_store_enq   (1'b0),
-        .i_store       ('0),
-        .o_store_full  (),
+        .i_store_enq   (store_enq),
+        .i_store       (store),
+        .o_store_full  (store_full_q),
         .o_bus_addr    (o_bus_addr),
         .o_bus_wdata   (o_bus_wdata),
         .o_bus_byte_en (o_bus_byte_en),
@@ -324,7 +329,6 @@ module machine_penumbra4
         .i_bus_ack     (i_bus_ack),
         .i_bus_fault   (i_bus_fault)
     );
-    /* verilator lint_on PINCONNECTEMPTY */
 
     slot_t [1:0] committed_slots;
 

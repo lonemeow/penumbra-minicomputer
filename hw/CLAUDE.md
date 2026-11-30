@@ -180,10 +180,12 @@ order `doc/internals/penumbra4/structure.md` ("Bring-up") gives.
   lanes and store data in them, and its translation and L1-D lookup
   launched as the pair leaves; an `RDSYS` or `WRSYS` asks the machine's
   sysreg devices.
-- `penumbra4_stage_mem2.sv` — MEM2: the verdicts; a load the L1-D had no
-  word for, or an uncacheable store, handed to the L1-D, its word or bus
-  fault taken into the waiting slot at the L1-D's done; a sysreg device's
-  answer, or the illegal-instruction trap for a device not built yet.
+- `penumbra4_stage_mem2.sv` — MEM2: the verdicts; a cacheable store onto
+  the store side, and any store held in MEM1's register while the store
+  buffer is full; a load the L1-D had no word for, or an uncacheable
+  store, handed to the L1-D, its word or bus fault taken into the waiting
+  slot at the L1-D's done; a sysreg device's answer, or the
+  illegal-instruction trap for a device not built yet.
 - `penumbra4_stage_wb.sv` — WB: registers every effect (register writes,
   status writes, the MMU's fault record, the redirect and flush, program
   end) a cycle ahead of where it lands; holds while its pair's access is
@@ -195,7 +197,7 @@ order `doc/internals/penumbra4/structure.md` ("Bring-up") gives.
 - `penumbra4_icache.sv` — the L1-I with no arrays: every lookup misses,
   every fetch and vector read is an access.
 - `penumbra4_dcache.sv` — the L1-D with no arrays: every load and every
-  store's write is an access.
+  uncacheable store's write is an access.
 - `penumbra4_uncore.sv` — the store buffer, one entry, whose write goes
   first, then the select between the two sides, the data side first, over
   `penumbra4_bus_master.sv`, which runs line reads, word reads and word
@@ -507,9 +509,10 @@ exposed external bus.
 - `penumbra4_mem_wb_test.sv` — MEM1, MEM2 and WB wired as the core
   wires them, EX's register from junk with the fields they read as
   ports, for `tb_penumbra4_mem_wb` (a cycle model of the three registers
-  and WB's effects, beside an MMU, L1-D and sysreg devices played by
-  their contracts and answering the RTL's own requests; coverage of the
-  miss wait, the hold behind a trap and each fault).
+  and WB's effects, beside an MMU, L1-D, store buffer and sysreg devices
+  played by their contracts and answering the RTL's own requests;
+  coverage of the miss wait, the hold behind a trap, the store side and
+  its wait for room, and each fault).
 - `penumbra4_resolve_test.sv` — `penumbra4_resolve` with the slot
   fields it reads as ports and every other bit of the slot from a junk
   input, for `tb_penumbra4_resolve` (the control inputs swept

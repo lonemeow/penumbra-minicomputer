@@ -3,8 +3,8 @@
 // Only connects (doc/internals/penumbra4/structure.md, "The core"): every
 // decision belongs to a stage or a unit. The L1s, the MMU and the sysreg
 // devices are the machine's; the core reaches them through the fetch
-// side's ports, the data side's and MEM1's sysreg request, and gives the
-// MMU WB's record of each fault that carries an address.
+// side's ports, the data side's, the store side and MEM1's sysreg request,
+// and gives the MMU WB's record of each fault that carries an address.
 //
 // A data lookup's verdict serves the access in MEM1's register, so the
 // data side's hold is that register's: MEM2's hold into MEM1.
@@ -60,6 +60,11 @@ module penumbra4_core
     input  paddr_t           i_data_paddr,
     input  logic             i_data_cacheable,
     input  fault_type_t      i_data_fault,
+
+    // ── The store side ───────────────────────────────────────────
+    output logic             o_store_enq,
+    output store_t           o_store,
+    input  logic             i_store_full,
 
     // ── The sysreg devices ───────────────────────────────────────
     output sysreg_req_t      o_sysreg,
@@ -226,6 +231,9 @@ module penumbra4_core
         .i_fault        (i_data_fault),
         .i_hit          (i_dcache_hit),
         .i_word         (i_dcache_word),
+        .o_store_enq    (o_store_enq),
+        .o_store        (o_store),
+        .i_store_full   (i_store_full),
         .o_access_req   (o_dcache_req),
         .o_access       (o_dcache_access),
         .i_access_done  (i_dcache_done),
