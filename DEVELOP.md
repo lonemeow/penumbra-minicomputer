@@ -575,13 +575,14 @@ as:
 |------|--------|
 | `/dev/ulx3s-console` | ULX3S: its one FT231X, which carries both console and JTAG |
 | `/dev/nexysvideo-console` | Nexys Video UART port (FT232R) |
+| `/dev/genesys2-console` | Genesys 2 UART port (FT232R) |
 
 The names are symlinks next to the kernel's `ttyUSB` nodes. The
 programmer finds a board's chip by USB ID and never opens them. The Nexys
-Video's FT232R is a stock part that only its serial number tells
-apart, so its rule names one board; edit the serial for another. The
-Nexys Video's PROG port also shows up as two `ttyUSB` nodes (its JTAG
-and parallel-transfer channels); neither is a console.
+Video's and Genesys 2's FT232Rs are stock parts that only their serial
+numbers tell apart, so each rule names one board; edit the serial for
+another. The Nexys Video's PROG port also shows up as two `ttyUSB`
+nodes (its JTAG and parallel-transfer channels); neither is a console.
 
 The file includes the USB access rules, so it replaces any older
 hand-written rule for these IDs. Install, or reinstall after editing:
@@ -658,11 +659,11 @@ Xilinx boards are programmed with `openFPGALoader` like the ULX3S
 ([Build & flash](#build--flash)), not with Vivado; its image is
 pinned past the OSS CAD Suite's release, which cannot parse current
 Vivado bitstreams. The udev rules in
-[Board USB devices](#board-usb-devices) also name the console
-`/dev/nexysvideo-console` (115200 8N1).
+[Board USB devices](#board-usb-devices) also name the consoles
+`/dev/nexysvideo-console` and `/dev/genesys2-console` (115200 8N1).
 
-Under WSL2, attach both of the board's USB ports (PROG and UART) with
-usbipd. The board powers its USB chips itself, so they disappear on
+Under WSL2, attach both of a Digilent board's USB ports (PROG and UART)
+with usbipd. The board powers its USB chips itself, so they disappear on
 every power cycle; `usbipd attach --wsl --busid <id> --auto-attach`
 re-attaches them.
 

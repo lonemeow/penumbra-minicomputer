@@ -10,8 +10,9 @@ SUBSYSTEM=="usb", ATTR{idVendor}=="0403", ATTR{idProduct}=="6015", MODE="0666", 
 # node it enumerated as. The programmer never opens these.
 SUBSYSTEM=="tty", ATTRS{idVendor}=="0403", ATTRS{idProduct}=="6015", ATTRS{product}=="ULX3S*", SYMLINK+="ulx3s-console"
 
-# The Nexys Video's UART port is a stock FT232R, which only its serial
-# number tells apart from any other, so this line names one board. For
-# another, read its serial with
+# The Nexys Video's and Genesys 2's UART ports are stock FT232Rs, which
+# only their serial numbers tell apart from each other or any other, so
+# each line names one board. For another, read its serial with
 #   udevadm info -a -n /dev/ttyUSBn | grep 'ATTRS{serial}'
 SUBSYSTEM=="tty", ATTRS{idVendor}=="0403", ATTRS{idProduct}=="6001", ATTRS{serial}=="AV0JXM31", SYMLINK+="nexysvideo-console"
+SUBSYSTEM=="tty", ATTRS{idVendor}=="0403", ATTRS{idProduct}=="6001", ATTRS{serial}=="AV0JXB8B", SYMLINK+="genesys2-console"
