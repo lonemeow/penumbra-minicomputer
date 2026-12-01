@@ -13,7 +13,7 @@
 // on without restating op_t's layout; the fault, which ID may set, comes
 // out by field. Beside them is the trap op the package's trap_op builds at
 // the head's PC, which ID issues in the head's place for a deferred bus
-// fault; the decode testbench checks what trap_op builds.
+// fault or an interrupt; the decode testbench checks what trap_op builds.
 
 module penumbra4_stage_id_test
     import penumbra_pkg::*;
@@ -48,6 +48,7 @@ module penumbra4_stage_id_test
     input  logic                              i_reads_flags,
     input  logic                              i_writes_flags,
     input  logic                              i_privileged,
+    input  logic                              i_irq_enable,
     input  logic [3:0]                        i_spr,
     input  logic [31:0]                       i_pc,
     input  logic                              i_fault_valid,
@@ -58,6 +59,9 @@ module penumbra4_stage_id_test
     input  logic                              i_deferred_valid,
     input  logic [31:0]                       i_deferred_addr,
     input  logic                              i_store_empty,
+    // The interrupt lines.
+    input  logic                              i_irq_timer,
+    input  logic                              i_irq_ext,
 
     // The later stages' pairs: from junk, with what ID reads of each slot.
     input  logic [LATER*$bits(pair_t)-1:0]    i_flight_junk,
@@ -133,6 +137,7 @@ module penumbra4_stage_id_test
         head[0].reads_flags       = i_reads_flags;
         head[0].writes_flags      = i_writes_flags;
         head[0].privileged        = i_privileged;
+        head[0].irq_enable        = i_irq_enable;
         head[0].spr               = i_spr;
         head[0].pc                = i_pc;
         head[0].fault.valid       = i_fault_valid;
@@ -176,23 +181,25 @@ module penumbra4_stage_id_test
         .HEAD_WIDTH (HEAD_WIDTH),
         .LATER      (LATER)
     ) u_id (
-        .i_clk        (i_clk),
-        .i_rst        (i_rst),
-        .i_head       (head),
-        .i_head_valid (i_head_valid),
-        .o_taken      (o_taken),
-        .i_flush      (i_flush),
-        .i_hold       (i_hold),
-        .i_in_flight  (in_flight),
-        .i_deferred   (deferred),
+        .i_clk         (i_clk),
+        .i_rst         (i_rst),
+        .i_head        (head),
+        .i_head_valid  (i_head_valid),
+        .o_taken       (o_taken),
+        .i_flush       (i_flush),
+        .i_hold        (i_hold),
+        .i_in_flight   (in_flight),
+        .i_deferred    (deferred),
         .i_store_empty (i_store_empty),
-        .i_sr         (sr_t'(i_sr)),
-        .i_epc        (i_epc),
-        .i_esr        (i_esr),
-        .i_scratch    (i_scratch),
-        .o_read_phys  (o_read_phys),
-        .i_read_value (i_read_value),
-        .o_pair       (pair)
+        .i_irq_timer   (i_irq_timer),
+        .i_irq_ext     (i_irq_ext),
+        .i_sr          (sr_t'(i_sr)),
+        .i_epc         (i_epc),
+        .i_esr         (i_esr),
+        .i_scratch     (i_scratch),
+        .o_read_phys   (o_read_phys),
+        .i_read_value  (i_read_value),
+        .o_pair        (pair)
     );
 
     always_comb begin

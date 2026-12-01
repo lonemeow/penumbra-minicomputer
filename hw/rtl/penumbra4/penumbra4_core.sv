@@ -71,6 +71,10 @@ module penumbra4_core
     input  deferred_fault_t  i_deferred,
     output logic             o_deferred_taken,
 
+    // ── The interrupt lines, registered at the machine ───────────
+    input  logic             i_irq_timer,
+    input  logic             i_irq_ext,
+
     // ── The sysreg devices ───────────────────────────────────────
     output sysreg_req_t      o_sysreg,
     input  word_t            i_sysreg_rdata,
@@ -192,6 +196,8 @@ module penumbra4_core
         .i_in_flight     ({wb_pair_q, mem2_pair_q, mem1_pair_q, ex_pair_q}),
         .i_deferred      (i_deferred),
         .i_store_empty   (i_store_empty),
+        .i_irq_timer     (i_irq_timer),
+        .i_irq_ext       (i_irq_ext),
         .i_sr            (sr_q),
         .i_epc           (epc_q),
         .i_esr           (esr_q),

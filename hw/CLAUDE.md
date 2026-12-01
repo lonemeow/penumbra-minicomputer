@@ -171,9 +171,9 @@ order `doc/internals/penumbra4/structure.md` ("Bring-up") gives.
 - `penumbra4_fetch_queue.sv` — ops between IF2 and ID; the entry type is
   a parameter.
 - `penumbra4_stage_id.sv` — ID: one op into Y, its hazards read from the
-  stage registers, its operands captured; while the uncore holds a
-  deferred bus fault, the trap op that carries it in the head's place,
-  once the store buffer is empty.
+  stage registers, its operands captured; in the head's place, the trap
+  op for a deferred bus fault the uncore holds, once the store buffer is
+  empty, or for an interrupt SR.I and `EI`'s delay let in.
 - `penumbra4_stage_ex.sv` — EX: `penumbra4_alu.sv` and
   `penumbra4_resolve.sv` (over `cond_eval`) for slot Y, the
   misprediction redirect; MUL and DIV on the shared `divmul`, holding
@@ -284,7 +284,8 @@ exposed external bus.
   two L1s, the shared `mmu_v2` at the machine's `TLB_SETS`, `TLB_WAYS`
   and `TLB_PINNED` (256×2 and 8 by default), the uncore and the sysreg
   devices inside (the MMU, CPU and machine identity, the perfctr, the bus
-  controller, the timer through `timer_prescaled`).
+  controller, the timer through `timer_prescaled`); the interrupt lines
+  reach the core registered.
 
 ### Penumbra/1 core (`rtl/penumbra1/`)
 - `cpu_core.sv` — full CPU integration: datapath + sequencer + ROM
@@ -528,8 +529,8 @@ exposed external bus.
   issued op back as raw bits beside the head's, for
   `tb_penumbra4_stage_id` (a cycle model of ID's register against random
   heads, ops in flight, status and register values, with coverage of
-  each reason to wait, the R14/R15 banking corners and a deferred bus
-  fault's trap op).
+  each reason to wait, the R14/R15 banking corners, and the trap op for
+  a deferred bus fault and for each interrupt, with `EI`'s delay).
 - `penumbra4_uncore_test.sv` — `penumbra4_uncore` with the port's structs
   as ports, for `tb_penumbra4_uncore` (a cycle model of the select, the
   store buffer, the bus master and the deferred bus fault, over

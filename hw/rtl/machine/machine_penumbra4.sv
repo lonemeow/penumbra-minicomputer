@@ -15,8 +15,9 @@
 // board's identity, the bus controller and the timer. The MMU is the
 // shared version-2 one at the geometry the parameters give, which software
 // reads from MMU_CONFIG. The caches have no arrays and read as absent.
-// Nothing takes an interrupt yet: the timer's interrupt request and the
-// machine's interrupt inputs go nowhere.
+//
+// The interrupt lines reach the core registered: the timer's, which the
+// board's timer request joins, and the bus devices' wired-OR.
 
 module machine_penumbra4
     import penumbra_pkg::*;
@@ -125,6 +126,8 @@ module machine_penumbra4
     logic            store_empty_q;
     deferred_fault_t deferred_q;
     logic            deferred_taken_q;
+    logic            irq_timer_q;
+    logic            irq_ext_q;
 
     logic        uc_fetch_valid_q;
     uncore_req_t uc_fetch_req_q;
@@ -184,6 +187,8 @@ module machine_penumbra4
         .i_store_empty           (store_empty_q),
         .i_deferred              (deferred_q),
         .o_deferred_taken        (deferred_taken_q),
+        .i_irq_timer             (irq_timer_q),
+        .i_irq_ext               (irq_ext_q),
         .o_sysreg                (sysreg_req),
         .i_sysreg_rdata          (sysreg_rdata),
         .o_fault_record          (fault_record_q),
@@ -469,7 +474,15 @@ module machine_penumbra4
         end
     end
 
-    logic unused_interrupts;
-    assign unused_interrupts = ^{i_irq, i_timer_irq, timer_irq};
+    // ── The interrupt lines ──────────────────────────────────────
+    always_ff @(posedge i_clk) begin
+        if (i_rst) begin
+            irq_timer_q <= 1'b0;
+            irq_ext_q   <= 1'b0;
+        end else begin
+            irq_timer_q <= timer_irq || i_timer_irq;
+            irq_ext_q   <= i_irq;
+        end
+    end
 
 endmodule

@@ -7,11 +7,14 @@
 // slot of ID's own register and of the later stages'. A system instruction,
 // or an op that does nothing but trap, issues alone into an empty pipeline,
 // and nothing issues while one is in flight. A privileged op in user mode
-// carries VEC_PRIV, unless it already carries a fault. While the uncore
-// holds a deferred bus fault, ID issues in the head's place, under the same
-// rule and once the store buffer is empty, the trap op that carries it:
-// the head's PC, the deferred bus fault's vector and type with a write's
-// access, and the fault's address in the slot's; it takes no head.
+// carries VEC_PRIV, unless it already carries a fault. While a trap
+// stands, ID takes no head and issues in its place, under the same rule,
+// the trap op that carries it, at the head's PC. The trap is the first of:
+// a deferred bus fault the uncore holds, once the store buffer is empty,
+// with its vector and type, a write's access, and its address in the
+// slot's; the timer's interrupt; the bus devices' interrupt. An interrupt
+// stands while SR.I is set, except for the op that issues right after an
+// EI with no fault, which is never replaced.
 // Otherwise the slot carries the head's op unchanged, the values of src_a
 // and src_b (zero for a reference the op does not use, the op's PC for
 // R15, else the register file's value of the physical register it names),
@@ -31,7 +34,10 @@
 // changes only behind a flush, as the status changes it only with a flush
 // that empties every stage behind it. A deferred bus fault comes in
 // stretches, as the uncore holds one until its trap is taken, and the store
-// buffer is empty most cycles. Every bit ID does not read is junk.
+// buffer is empty most cycles. The interrupt lines come in stretches too,
+// one, the other or both, as a device holds its request until software
+// clears it, and SR.I is drawn each cycle. Every bit ID does not read is
+// junk.
 
 #include <cstdint>
 #include <cstdio>
@@ -52,7 +58,8 @@ static const int REG_SP = 14, REG_PC = 15;
 static const int PHYS_SSP = 15;
 static const int SPR_ESR = 0, SPR_EPC = 1, SPR_USP = 2, SPR_SR = 3, SPR_SCR0 = 4;
 static const int SPRS = 8;
-static const int VEC_BUS_FAULT = 0, VEC_PRIV = 4;
+static const int VEC_BUS_FAULT = 0, VEC_TIMER = 1, VEC_PRIV = 4, VEC_EXT_IRQ = 9;
+static const uint32_t SR_I = 1u << 30;
 static const int FAULT_NONE = 0, FAULT_DEFERRED_BUS = 5;
 static const int ACC_WRITE = 2;
 
@@ -99,6 +106,7 @@ struct Head {
     int      op_class;
     Ref      src_a, src_b, dst, dst2;
     bool     reads_flags, writes_flags, privileged;
+    bool     irq_enable;   // an IRQ_MASK's: EI, else DI
     int      spr;
     uint32_t pc;
     Fault    fault;
@@ -110,6 +118,18 @@ struct Deferred {
     bool     valid;
     uint32_t addr;
     bool     store_empty;
+};
+
+// The interrupt lines.
+struct Lines {
+    bool timer, ext;
+};
+
+// The trap that stands in the head's place, if any: what its op carries.
+struct Trap {
+    bool     pending;
+    Fault    fault;
+    uint32_t addr;
 };
 
 // The status and the register file in a cycle.
@@ -128,6 +148,7 @@ struct Issued {
     uint32_t a, b;
     int      flags;
     uint32_t addr;
+    bool     ei;                   // an EI with no fault, whose delay covers the next op
     uint32_t rest[OP_WORDS_MAX];   // the op's raw bits, its fault cleared
 };
 
@@ -192,8 +213,8 @@ struct Decision {
     bool store_buffer;    // the trap op waits for the store buffer to drain
 };
 
-// The trap op for a deferred bus fault, as the decision sees it: the head's
-// presence and PC, and nothing read.
+// A trap op, as the decision sees it: the head's presence and PC, and
+// nothing read.
 static Head trap_head(const Head& h) {
     Head t = h;
     t.op_class    = OPC_TRAP;
@@ -203,9 +224,9 @@ static Head trap_head(const Head& h) {
     return t;
 }
 
-static Decision decide(const Head& head, const Deferred& df, bool hold, const Writer* flight,
-                       int n, const State& st) {
-    const Head h = df.valid ? trap_head(head) : head;
+static Decision decide(const Head& head, const Deferred& df, const Trap& trap, bool hold,
+                       const Writer* flight, int n, const State& st) {
+    const Head h = trap.pending ? trap_head(head) : head;
     Decision d{};
     d.no_head = !h.valid;
     d.held    = hold;
@@ -223,8 +244,19 @@ static Decision decide(const Head& head, const Deferred& df, bool hold, const Wr
     d.store_buffer = df.valid && !df.store_empty;
     d.issue = !d.no_head && !d.held && !d.serializer_in_flight && !d.behind_an_op
            && !d.src_a && !d.src_b && !d.flags && !d.store_buffer;
-    d.takes_head = d.issue && !df.valid;
+    d.takes_head = d.issue && !trap.pending;
     return d;
+}
+
+// The trap that stands: a deferred bus fault first, whatever SR.I and EI's
+// delay say; then, while they let an interrupt in, the timer's ahead of
+// the bus devices'.
+static Trap trap_of(const Deferred& df, const Lines& irq, const State& st, bool ei_shadow) {
+    if (df.valid) return {true, {true, VEC_BUS_FAULT, FAULT_DEFERRED_BUS, ACC_WRITE}, df.addr};
+    const bool open = (st.sr & SR_I) && !ei_shadow;
+    if (open && irq.timer) return {true, {true, VEC_TIMER, FAULT_NONE, 0}, 0};
+    if (open && irq.ext)   return {true, {true, VEC_EXT_IRQ, FAULT_NONE, 0}, 0};
+    return {false, {}, 0};
 }
 
 static Issued issue_of(const Head& h, const State& st) {
@@ -238,18 +270,19 @@ static Issued issue_of(const Head& h, const State& st) {
     if (h.op_class == OPC_RDSPR && h.spr != SPR_USP) s.a = spr_value(h.spr, st);
     s.b     = operand(h.src_b, st, h.pc);
     s.flags = (int)(st.sr & 0xFu);
+    s.ei    = h.op_class == OPC_IRQ_MASK && h.irq_enable && !s.fault.valid;
     return s;
 }
 
-// The trap op for a deferred bus fault reads no register, so its operands
-// are zero; its raw bits are the wrapper's reference trap op.
-static Issued trap_issue(const Deferred& df, const State& st) {
+// A trap op reads no register, so its operands are zero; its raw bits are
+// the wrapper's reference trap op.
+static Issued trap_issue(const Trap& trap, const State& st) {
     Issued s{};
     s.valid  = true;
     s.writer = {true, OPC_TRAP, {false, false, 0}, {false, false, 0}, false};
-    s.fault  = {true, VEC_BUS_FAULT, FAULT_DEFERRED_BUS, ACC_WRITE};
+    s.fault  = trap.fault;
     s.flags  = (int)(st.sr & 0xFu);
-    s.addr   = df.addr;
+    s.addr   = trap.addr;
     return s;
 }
 
@@ -316,6 +349,13 @@ struct Coverage {
     long injected_over_faulted = 0;   // in place of a head with a fault of its own
     long injected_over_privileged = 0;// in place of a privileged head in user mode
     long deferred_waited = 0;         // the trap op waited
+    long irq_taken[2] = {};           // the trap op issued for the timer's, the devices'
+    long irq_timer_over_ext = 0;      // the timer's, with both lines up
+    long irq_store_buffered = 0;      // an interrupt's, with the store buffer not empty
+    long irq_waited = 0;              // an interrupt's trap op waited
+    long deferred_over_irq = 0;       // a deferred bus fault's, with an interrupt let in
+    long irq_masked = 0;              // the head issued with a line up and SR.I clear
+    long irq_in_ei_delay = 0;         // the head issued with a line up, in EI's delay
 };
 
 static const int WAIT_REASONS = 8;
@@ -337,6 +377,8 @@ struct Bench {
     // holds, and whether the uncore holds a deferred bus fault.
     int  flight_den = 4, hold_den = 8;
     bool deferred_stretch = false;
+    int  irq_stretch = 0;    // which lines a stretch raises: none, the timer's, the devices', both
+    bool ei_shadow = false;  // the next op to issue is in EI's delay
 
     Bench() {
         dut->eval();
@@ -392,6 +434,7 @@ struct Bench {
         h.reads_flags  = rnd.chance(1, 4);
         h.writes_flags = rnd.chance(1, 2);
         h.privileged   = rnd.chance(1, 4);
+        h.irq_enable   = rnd.chance(1, 2);
         h.spr          = rnd.below(SPRS);   // decode traps any other SPR number
         h.pc           = rnd.next() & ~3u;
         h.fault        = {rnd.chance(1, 8), rnd.below(16), rnd.below(16), rnd.below(8)};
@@ -414,6 +457,12 @@ struct Bench {
         return {deferred_stretch && rnd.chance(15, 16), rnd.next(), rnd.chance(3, 4)};
     }
 
+    // A line a stretch raises is up most cycles, as a device holds its
+    // request until software clears it and then may raise another.
+    Lines gen_lines() {
+        return {(irq_stretch & 1) && rnd.chance(15, 16), (irq_stretch & 2) && rnd.chance(15, 16)};
+    }
+
     void gen_state() {
         st.sr = (st.supervisor ? 1u << 31 : 0u) | (rnd.next() & 0x7FFFFFFFu);
         st.epc = rnd.next();
@@ -424,8 +473,8 @@ struct Bench {
 
     // ── Driving the wrapper ───────────────────────────────────────
 
-    void drive(const Head& h, const Deferred& df, const Writer* later, bool hold, bool flush,
-               bool rst) {
+    void drive(const Head& h, const Deferred& df, const Lines& irq, const Writer* later,
+               bool hold, bool flush, bool rst) {
         fill_junk(dut->i_head_junk, (int)dut->o_head_bits, rnd);
         fill_junk(dut->i_flight_junk, (int)dut->o_flight_bits, rnd);
         dut->i_rst   = rst;
@@ -449,6 +498,7 @@ struct Bench {
         dut->i_reads_flags       = h.reads_flags;
         dut->i_writes_flags      = h.writes_flags;
         dut->i_privileged        = h.privileged;
+        dut->i_irq_enable        = h.irq_enable;
         dut->i_spr               = (CData)h.spr;
         dut->i_pc                = h.pc;
         dut->i_fault_valid       = h.fault.valid;
@@ -458,6 +508,8 @@ struct Bench {
         dut->i_deferred_valid    = df.valid;
         dut->i_deferred_addr     = df.addr;
         dut->i_store_empty       = df.store_empty;
+        dut->i_irq_timer         = irq.timer;
+        dut->i_irq_ext           = irq.ext;
 
         uint32_t valid = 0, cls = 0, dst_en = 0, dst_user = 0, dst_index = 0;
         uint32_t dst2_en = 0, dst2_user = 0, dst2_index = 0, wflags = 0;
@@ -560,14 +612,16 @@ struct Bench {
         const bool hold  = hold_den > 0 && rnd.below(hold_den) == 0;
         const bool flush = rnd.chance(1, 32);
         const Deferred df = gen_deferred();
+        const Lines    irq = gen_lines();
         gen_state();
 
-        drive(h, df, flight + 1, hold, flush, rst);
+        drive(h, df, irq, flight + 1, hold, flush, rst);
 
-        const Decision d = decide(h, df, hold, flight, SLOTS + 1, st);
-        Issued next = df.valid ? trap_issue(df, st) : issue_of(h, st);
+        const Trap     trap = trap_of(df, irq, st, ei_shadow);
+        const Decision d    = decide(h, df, trap, hold, flight, SLOTS + 1, st);
+        Issued next = trap.pending ? trap_issue(trap, st) : issue_of(h, st);
         for (int w = 0; w < op_words; w++)
-            next.rest[w] = df.valid ? dut->o_trap_op_rest[w] : dut->o_head_op_rest[w];
+            next.rest[w] = trap.pending ? dut->o_trap_op_rest[w] : dut->o_head_op_rest[w];
 
         bool issued = d.issue;
         if (!rst) {
@@ -577,13 +631,13 @@ struct Bench {
                 // wrong decision is reported once: kept, it would leave the
                 // two disagreeing over what ID's register holds, and every
                 // decision behind it would fail on that alone.
-                if (!df.valid) issued = dut->o_taken != 0;
+                if (!trap.pending) issued = dut->o_taken != 0;
                 char what[96];
                 snprintf(what, sizeof(what), "taken %d, model %s", (int)dut->o_taken,
                          d.takes_head ? "takes the head" : "does not");
                 fail(what, h, flight, hold, flush);
             }
-            count(h, df, d, flight, hold, flush);
+            count(h, df, irq, trap, d, flight, hold, flush);
         }
 
         tick();
@@ -601,8 +655,13 @@ struct Bench {
             check_register(h, flight, hold, flush);
             // A trap op's issue shows only in the register, so the model
             // takes the RTL's there, for the same reason as above.
-            if (df.valid && !hold && !flush) y.valid = dut->o_y_valid;
+            if (trap.pending && !hold && !flush) y.valid = dut->o_y_valid;
         }
+
+        // EI's delay covers the next op to issue after an EI; an op a flush
+        // drops in its issue cycle never issued.
+        if (rst)                             ei_shadow = false;
+        else if (!hold && !flush && y.valid) ei_shadow = y.ei;
 
         // SR.S changes only with a flush that empties every stage behind it.
         if ((flush || rst) && rnd.chance(1, 2)) st.supervisor = !st.supervisor;
@@ -611,8 +670,8 @@ struct Bench {
 
     // ── Coverage ──────────────────────────────────────────────────
 
-    void count(const Head& h, const Deferred& df, const Decision& d, const Writer* flight,
-               bool hold, bool flush) {
+    void count(const Head& h, const Deferred& df, const Lines& irq, const Trap& trap,
+               const Decision& d, const Writer* flight, bool hold, bool flush) {
         const bool reasons[WAIT_REASONS] = {d.no_head, d.held, d.serializer_in_flight,
                                             d.behind_an_op, d.src_a, d.src_b, d.flags,
                                             d.store_buffer};
@@ -620,15 +679,30 @@ struct Bench {
         for (int r = 0; r < WAIT_REASONS; r++) if (reasons[r]) { n++; which = r; }
         if (n == 1) cov.waited_alone[which]++;
 
-        if (df.valid) {
+        const bool line_up = irq.timer || irq.ext;
+        const bool irq_open = (st.sr & SR_I) && !ei_shadow;
+        if (trap.pending) {
             if (!d.issue) {
-                cov.deferred_waited++;
+                if (df.valid) cov.deferred_waited++;
+                else          cov.irq_waited++;
                 return;
             }
-            cov.injected++;
-            if (h.fault.valid) cov.injected_over_faulted++;
-            if (h.privileged && !st.supervisor && !h.fault.valid) cov.injected_over_privileged++;
+            if (df.valid) {
+                cov.injected++;
+                if (irq_open && line_up) cov.deferred_over_irq++;
+                if (h.fault.valid) cov.injected_over_faulted++;
+                if (h.privileged && !st.supervisor && !h.fault.valid)
+                    cov.injected_over_privileged++;
+            } else {
+                cov.irq_taken[trap.fault.vector == VEC_TIMER ? 0 : 1]++;
+                if (irq.timer && irq.ext) cov.irq_timer_over_ext++;
+                if (!df.store_empty)      cov.irq_store_buffered++;
+            }
             return;
+        }
+        if (d.issue && line_up) {
+            if (!(st.sr & SR_I)) cov.irq_masked++;
+            else if (ei_shadow)  cov.irq_in_ei_delay++;
         }
 
         if (hold && y.valid) {
@@ -715,6 +789,12 @@ struct Bench {
                " %ld, of a privileged head in user mode %ld; waited %ld\n",
                cov.injected, cov.injected_over_faulted, cov.injected_over_privileged,
                cov.deferred_waited);
+        printf("  interrupts: trap op issued for the timer %ld, the devices %ld, the timer"
+               " over both %ld, with stores buffered %ld; waited %ld; a deferred bus fault"
+               " ahead %ld; head issued masked %ld, in EI's delay %ld\n",
+               cov.irq_taken[0], cov.irq_taken[1], cov.irq_timer_over_ext,
+               cov.irq_store_buffered, cov.irq_waited, cov.deferred_over_irq, cov.irq_masked,
+               cov.irq_in_ei_delay);
 
         require("issued", cov.issued);
         for (int r = 0; r < WAIT_REASONS; r++) {
@@ -745,6 +825,14 @@ struct Bench {
         require("issued it in place of a privileged head in user mode",
                 cov.injected_over_privileged);
         require("held a deferred bus fault's trap op back", cov.deferred_waited);
+        require("issued the timer's interrupt", cov.irq_taken[0]);
+        require("issued the bus devices' interrupt", cov.irq_taken[1]);
+        require("issued the timer's interrupt with both lines up", cov.irq_timer_over_ext);
+        require("issued an interrupt with the store buffer not empty", cov.irq_store_buffered);
+        require("held an interrupt's trap op back", cov.irq_waited);
+        require("issued a deferred bus fault ahead of an interrupt", cov.deferred_over_irq);
+        require("issued the head with a line up and SR.I clear", cov.irq_masked);
+        require("issued the head with a line up in EI's delay", cov.irq_in_ei_delay);
     }
 };
 
@@ -762,6 +850,7 @@ int main(int argc, char** argv) {
         b.flight_den       = FLIGHT_DENS[stretch % 4];
         b.hold_den         = HOLD_DENS[(stretch / 4) % 3];
         b.deferred_stretch = (stretch / 12) % 4 == 3;
+        b.irq_stretch      = (stretch / 48) % 4;
         for (int c = 0; c < 2048; c++) b.run_cycle(b.rnd.chance(1, 50000));
     }
     b.report_coverage();
