@@ -24,13 +24,16 @@
 enum : uint32_t { CACHE_ADDRESSING_PIPT = 0, CACHE_ADDRESSING_VIPT = 1 };
 
 // One cache as its INFO register describes it.  Every cache so far is
-// write-through and write-no-allocate, so those INFO bits read 0.
+// write-through and write-no-allocate, so those INFO bits read 0.  A cache
+// a generation does not build has no geometry, so its INFO reads 0, as
+// every register of an absent device does.
 struct CacheGeometry {
     uint32_t sets;
     uint32_t ways;
     uint32_t line_bytes;
     uint32_t addressing;
 
+    bool     present() const { return sets != 0; }
     uint32_t bytes() const { return sets * ways * line_bytes; }
 
     // The unified cache INFO layout: line_words[5:0] | sets[20:6] |
@@ -39,6 +42,8 @@ struct CacheGeometry {
         return (addressing << 26) | (ways << 21) | (sets << 6) | (line_bytes / 4);
     }
 };
+
+static const CacheGeometry CACHE_ABSENT = { 0, 0, 0, CACHE_ADDRESSING_PIPT };
 
 // The main TLB: sets indexed by the VPN's low bits, software choosing
 // the way on a refill.
@@ -97,6 +102,15 @@ static const CoreGeneration CORE_GENERATIONS[] = {
       { 256, 2, 16, CACHE_ADDRESSING_VIPT },
       { 256, 2, 16, CACHE_ADDRESSING_VIPT },
       { 1024, 4, 16, CACHE_ADDRESSING_PIPT },
+      { 256, 2 }, 2,
+      4 },
+
+    // machine_penumbra4 at its default geometry: its L1s and its uncore
+    // build no arrays, so each cache reads as absent; mmu_v2 at 256 sets
+    // of 2 ways, behind MMU interface version 2.  "Penumbra/4".  Its EX
+    // stage builds divmul at four multiplier bits a step.
+    { "penumbra4", 0x0000342F,
+      CACHE_ABSENT, CACHE_ABSENT, CACHE_ABSENT,
       { 256, 2 }, 2,
       4 },
 };

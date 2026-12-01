@@ -324,8 +324,8 @@ rom.ld ──────────────────┘
   jumps; off by default because some OS tests probe address 0).
   `+core=` picks the hardware generation the ISS presents, spelled as
   `make CORE=` spells it (`penumbra1` by default, `penumbra2`,
-  `penumbra2_5`, `penumbra3`): its CPU name and the geometry its caches
-  report.
+  `penumbra2_5`, `penumbra3`, `penumbra4`): its CPU name and the
+  geometry its caches report, or that one is absent.
   The table is `sw/sim/penumbra_cores.h`; a generation's cache or
   TLB geometry, CPU name or multiplier step changing in RTL has to
   change there too.
@@ -349,26 +349,27 @@ rom.ld ──────────────────┘
   Measurement options: `+opstats`, `+branchstats`, `+pcprof`,
   `+cachemodel`, `+tlbmodel`, `+sbmodel`, `+bpmodel`, `+pairmodel` and
   `+loadusemodel` — see below.
-- **Cache model** (`+cachemodel[=list]`, `sw/sim/cache_model.h`) —
-  runs every fetch, load and store through shadow cache hierarchies:
-  the `+core=` generation's by default, or a comma-separated list of
+- **Cache model** (`+cachemodel[=list]`, `sw/sim/cache_model.h`) — runs
+  every fetch, load and store through shadow cache hierarchies: the
+  `+core=` generation's by default, or a comma-separated list of
   generation names and explicit `L1I:L1D:L2` levels as `SIZE/WAYS`
-  (`8k/2:8k/2:64k/4`; 16-byte lines).  Each level follows the RTL's
-  replacement, write and enable behaviour, and each window reports the
-  counts the cache perfctrs keep plus L1 fills by kind, served from L2
-  or from memory, the L1-I misses a next-line prediction buffer
-  (a lever gen3 left unbuilt) would have served, the memory fills two
-  stream buffers beside L2 would have served (each prefetching the next
-  line within its page once two memory fills land on consecutive lines),
-  and each L1-D load miss by the instruction after it: a load or store
-  to the filled set, to another set, or no access (gen3 holds a lookup
-  of the filled set across the install).  A window opens at reset or at
-  `+model_start=ADDR` and closes at `+model_stop=ADDR` (both first
-  user-mode execution, as `+pcprof_start`), on `SIGUSR1` (which opens
-  the next), or at exit; `+model_report=file` writes the reports there
-  instead of stderr.  **Counts are architectural** — no wrong-path
-  fetches, no timing: multiply by costs measured on RTL or hardware for
-  cycles.
+  (`8k/2:8k/2:64k/4`; 16-byte lines); a generation that builds no cache
+  at some level is modelled only through explicit levels.  Each level
+  follows the RTL's replacement, write and enable behaviour, and each
+  window reports the counts the cache perfctrs keep plus L1 fills by
+  kind, served from L2 or from memory, the L1-I misses a next-line
+  prediction buffer (a lever gen3 left unbuilt) would have served, the
+  memory fills two stream buffers beside L2 would have served (each
+  prefetching the next line within its page once two memory fills land
+  on consecutive lines), and each L1-D load miss by the instruction
+  after it: a load or store to the filled set, to another set, or no
+  access (gen3 holds a lookup of the filled set across the install).  A
+  window opens at reset or at `+model_start=ADDR` and closes at
+  `+model_stop=ADDR` (both first user-mode execution, as
+  `+pcprof_start`), on `SIGUSR1` (which opens the next), or at exit;
+  `+model_report=file` writes the reports there instead of stderr.
+  **Counts are architectural** — no wrong-path fetches, no timing:
+  multiply by costs measured on RTL or hardware for cycles.
 - **TLB model** (`+tlbmodel[=list]`, `sw/sim/tlb_model.h`) — replays
   every successful main-TLB translation (pinned slots excluded) through
   shadow TLBs: the `+core=` generation's by default, or a list of

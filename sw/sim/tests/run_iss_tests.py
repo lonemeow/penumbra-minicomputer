@@ -37,6 +37,8 @@ def cache_info(sets, ways, line_bytes, vipt):
 # tagging the variant.  penumbra3: machine_penumbra3's defaults, two
 # penumbra3_l1 instances of 2 ways at a page a way, and its uncore's L2 at
 # l2_cache's geometry.  Every earlier generation shares l2_cache's defaults.
+# penumbra4: machine_penumbra4's L1s and uncore build no arrays, so every
+# cache reads as absent, INFO and CTRL alike: the L2 keeps no enable.
 L2_INFO = cache_info(1024, 4, 16, vipt=False)
 PENUMBRA1_L1 = cache_info(64, 1, 16, vipt=True)
 PENUMBRA2_L1 = cache_info(128, 2, 16, vipt=True)
@@ -46,6 +48,7 @@ CORE_IDENTITY = {
     "penumbra2":   {2: 0x0000322F, 3: PENUMBRA2_L1, 4: PENUMBRA2_L1, 5: L2_INFO},
     "penumbra2_5": {2: 0x352E322F, 3: PENUMBRA2_L1, 4: PENUMBRA2_L1, 5: L2_INFO},
     "penumbra3":   {2: 0x0000332F, 3: PENUMBRA3_L1, 4: PENUMBRA3_L1, 5: L2_INFO},
+    "penumbra4":   {2: 0x0000342F, 3: 0, 4: 0, 5: 0, 7: 0},
 }
 CTRL_READBACK = {6: 0, 7: 1}
 
@@ -959,7 +962,7 @@ class Case:
 
 CASES = [
     Case(f"+core={core}", "core_identity.s", [f"+core={core}"],
-         regs={**presented, **CTRL_READBACK})
+         regs={**CTRL_READBACK, **presented})
     for core, presented in CORE_IDENTITY.items()
 ] + [
     Case("default core", "core_identity.s", [],
@@ -973,6 +976,11 @@ CASES = [
          regs={2: mmu_config(2, 32, 2), 3: 0}),
     Case("+core=penumbra3 presents its MMU", "mmu_inval_reserved.s", ["+core=penumbra3"],
          regs={2: mmu_config(2, 256, 2), 3: 0}),
+    Case("+core=penumbra4 presents its MMU", "mmu_inval_reserved.s", ["+core=penumbra4"],
+         regs={2: mmu_config(2, 256, 2), 3: 0}),
+    Case("+cachemodel of a generation with absent caches", "core_identity.s",
+         ["+core=penumbra4", "+cachemodel"],
+         error=r"generation 'penumbra4' builds no cache at some level"),
     Case("MMU version 1 past its bounds", "mmu_inval_reserved.s", ["+mmu=1:64x2"],
          error=r"MMU version 1 cannot report a 64x2 main TLB"),
     Case("MMU sets not a power of two", "mmu_inval_reserved.s", ["+mmu=2:96x2"],

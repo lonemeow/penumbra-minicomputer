@@ -567,10 +567,7 @@ public:
                       uint32_t page_bytes, CacheModel& model, std::string& err) {
         model.page_bytes_ = page_bytes;
         std::string s(spec);
-        if (s.empty()) {
-            model.add(presented.name, presented.l1i, presented.l1d, presented.l2);
-            return true;
-        }
+        if (s.empty()) return add_generation(presented, model, err);
         size_t pos = 0;
         while (pos <= s.size()) {
             size_t comma = s.find(',', pos);
@@ -604,11 +601,21 @@ private:
         h_.emplace_back(std::move(label), l1i, l1d, l2, page_bytes_);
     }
 
-    static bool add_item(const std::string& item, CacheModel& model, std::string& err) {
-        if (const CoreGeneration* g = find_core_generation(item.c_str())) {
-            model.add(item, g->l1i, g->l1d, g->l2);
-            return true;
+    // A generation with a cache it does not build has no level there to
+    // shadow, so it is modelled only through explicit levels.
+    static bool add_generation(const CoreGeneration& g, CacheModel& model, std::string& err) {
+        if (!g.l1i.present() || !g.l1d.present() || !g.l2.present()) {
+            err = std::string("generation '") + g.name
+                + "' builds no cache at some level; give its hierarchy as L1I:L1D:L2";
+            return false;
         }
+        model.add(g.name, g.l1i, g.l1d, g.l2);
+        return true;
+    }
+
+    static bool add_item(const std::string& item, CacheModel& model, std::string& err) {
+        if (const CoreGeneration* g = find_core_generation(item.c_str()))
+            return add_generation(*g, model, err);
         CacheGeometry level[3];
         size_t pos = 0;
         for (int i = 0; i < 3; i++) {

@@ -1804,7 +1804,8 @@ static uint32_t cpuid_read(int reg) {
 // What it presents is what software reads: the generation's geometry
 // (INFO) and the enable software wrote (CTRL), so the kernel's cache
 // bring-up sees the machine it would run on.  STATUS never reads busy
-// and the event counters read 0.
+// and the event counters read 0.  A cache the generation does not build
+// reads 0 in every register, so it keeps no enable.
 struct CacheDevice {
     const CacheGeometry* geometry;
     bool                 enabled;
@@ -1868,7 +1869,8 @@ static CacheEnables cache_enables() {
 }
 
 static void cache_write(int dev, int reg, uint32_t val) {
-    if (reg == CACHE_REG_CTRL) cache_device(dev).enabled = val & 1;
+    CacheDevice& c = cache_device(dev);
+    if (reg == CACHE_REG_CTRL && c.geometry->present()) c.enabled = val & 1;
     if (reg == CACHE_REG_INVAL_ALL && cache_model)
         cache_model->invalidate(dev == SYSDEV_L1_ICACHE ? CacheLevel::L1I
                               : dev == SYSDEV_L1_DCACHE ? CacheLevel::L1D : CacheLevel::L2);
